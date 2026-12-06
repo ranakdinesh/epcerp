@@ -17,6 +17,7 @@ export type PDFOptions = {
     reference?: string;
     date?: string;
     footer?: string;
+    pageChrome?: (report: Report) => void;
 };
 export async function createPDF(options: PDFOptions, write: (p: Report) => void) { const [regular, bold] = await Promise.all([readFile(asset('documents/assets/Go-Regular.ttf')), readFile(asset('documents/assets/Go-Bold.ttf'))]), doc = new PDFDocument({ font: asset('documents/assets/Go-Regular.ttf'), size: 'A4', layout: options.landscape ? 'landscape' : 'portrait', margin: 40, autoFirstPage: false, info: { Title: options.title, Author: 'Vishal Technopower Private Limited' } }), chunks: Buffer[] = [], result = new Promise<Buffer>((resolve, reject) => { doc.on('data', b => chunks.push(b)); doc.on('end', () => resolve(Buffer.concat(chunks))); doc.on('error', reject); }); doc.registerFont('body', regular).registerFont('bold', bold); const p = new Report(doc, options); try {
     p.page();
@@ -33,6 +34,7 @@ export class Report {
     left = 40;
     width = 0;
     bottom = 0;
+    top = 0;
     constructor(readonly doc: PDFKit.PDFDocument, readonly options: PDFOptions) { }
     font(bold = false, size = 10) { this.doc.font(bold ? 'bold' : 'body').fontSize(size).fillColor('#19202a'); }
     page() {
@@ -41,6 +43,11 @@ export class Report {
         this.width = this.doc.page.width - 80;
         this.bottom = this.doc.page.height - (this.options.notice ? 112 : 55);
         this.font();
+        if (this.options.pageChrome) {
+            this.options.pageChrome(this);
+            this.top = this.y;
+            return;
+        }
         if (this.options.letterhead) {
             this.doc.image(this.options.letterhead, this.doc.page.width - 270, 20, { width: 230, height: 72 });
             this.doc.text('Ref: ' + this.options.reference, 40, 105, { width: this.width - 120 });
@@ -61,6 +68,7 @@ export class Report {
                 this.y += 18;
             }
         }
+        this.top = this.y;
         const margin = this.doc.page.margins.bottom;
         this.doc.page.margins.bottom = 0;
         const footer = this.doc.page.height - 30;
@@ -103,14 +111,14 @@ export class Report {
         }
         result.push(line);
     } return result; }
-    table(columns: Column[], rows: string[][]) { const total = columns.reduce((n, c) => n + c.width, 0), widths = columns.map(c => c.width * this.width / total); const paint = (parts: string[][], n: number, header = false) => { const h = n * 13 + 12; let x = this.left; for (const [i, w] of widths.entries()) {
-        this.doc.rect(x, this.y, w, h).fillAndStroke(header ? '#ebf1f8' : '#ffffff', '#8b98a8');
+    table(columns: Column[], rows: string[][], options: { headerless?: boolean; monochrome?: boolean } = {}) { const total = columns.reduce((n, c) => n + c.width, 0), widths = columns.map(c => c.width * this.width / total); const paint = (parts: string[][], n: number, header = false) => { const h = n * 13 + 12; let x = this.left; for (const [i, w] of widths.entries()) {
+        this.doc.rect(x, this.y, w, h).fillAndStroke(header ? options.monochrome ? '#f3f3f3' : '#ebf1f8' : '#ffffff', options.monochrome ? '#333333' : '#8b98a8');
         this.font(header, 9);
         for (const [j, line] of parts[i].splice(0, n).entries())
             this.doc.text(line, x + 5, this.y + 5 + j * 13, { width: w - 10, lineBreak: false });
         x += w;
-    } this.y += h; }; const header = () => { const parts = columns.map((c, i) => this.wrap(c.title, widths[i] - 10, 9, true)); paint(parts, Math.max(...parts.map(p => p.length)), true); }; this.space(65); header(); for (const row of rows) {
-        const parts = columns.map((_, i) => this.wrap(row[i] ?? '', widths[i] - 10)), fresh = Math.floor((this.bottom - (this.options.letterhead ? 145 : 110) - 55) / 13);
+    } this.y += h; }; const header = () => { if (options.headerless) return; const parts = columns.map((c, i) => this.wrap(c.title, widths[i] - 10, 9, true)); paint(parts, Math.max(...parts.map(p => p.length)), true); }; this.space(options.headerless ? 25 : 65); header(); for (const row of rows) {
+        const parts = columns.map((_, i) => this.wrap(row[i] ?? '', widths[i] - 10)), fresh = Math.floor((this.bottom - this.top - 55) / 13);
         let remaining = Math.max(...parts.map(p => p.length));
         if (this.y + remaining * 13 + 12 > this.bottom && remaining <= fresh) {
             this.page();

@@ -285,7 +285,8 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             const awards = await readPurchase(fullProjectPath + '/purchase-awards');
             assert.equal(awards.rows[0].lump_sum, true);
             assert.equal(awards.rows[0].blocker, '');
-            await download('/purchase-awards/' + attemptID + '/draft-po');
+            const awardDraft = await download('/purchase-awards/' + attemptID + '/draft-po');
+            assert.match(awardDraft.toString('latin1'), /\/Subtype \/Image\b/);
             const handoff = await purchase('/purchase-awards', { attempt_id: attemptID, doer_id: buyerID, resolver_id: financeID, planned_date: due });
             packageIDs = handoff.Packages.map((pkg: { id: string }) => pkg.id);
             assert.equal(packageIDs.length, 2);
@@ -405,7 +406,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         const acceptancePath = packagePath + '/acceptance';
         if (groupTotal) {
             const issued = await download(orderPath + '/pdf');
-            assert.ok(issued.length > 5000);
+            assert.match(issued.toString('latin1'), /\/Subtype \/Image\b/);
             const response = { status: 'pending', dispatched_date: date, dispatch_reference: 'Synthetic sent email message ID' };
             const dispatch = await purchase(acceptancePath, { version: 0, action: 'record', response });
             assert.equal(dispatch.record.response.dispatched_date, date);
