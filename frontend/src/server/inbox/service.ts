@@ -9,6 +9,15 @@ async function access(db: Parameters<typeof requireAnyPermission>[0], token: str
     return actor;
 }
 export const authorize = (token: string) => transaction(db => access(db,token));
+export async function unreadCount(token: string, params: URLSearchParams) {
+    return transaction(async db => {
+        const actor = await access(db, token);
+        if (params.size) invalid('query', 'Unsupported notice query');
+        const { count } = (await db.query(`SELECT count(*) FROM communication_notices n
+            WHERE n.recipient_id=$1 AND n.read_at IS NULL AND ${visibleProject}`, [actor.id])).rows[0];
+        return { total: Number(count) };
+    });
+}
 export async function list(token: string, params: URLSearchParams) {
     const q = query(params);
     return transaction(async db => {
