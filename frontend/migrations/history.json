@@ -19,5 +19,8 @@
   },
   "000125_superadmin_award_handoff.up.sql": {
     "sha256": "ead5b3534c5c8b6bc3254cbb026609cae7e148c92064888165f8519f9c315b37"
+  },
+  "000126_lump_sum_finance_approval.up.sql": {
+    "sha256": "c32c5990bb3b1e9f3a01b5b731981456ac9e087f16e89ab22e0ff6c537027b8e"
   }
 }
