@@ -25,7 +25,10 @@ export async function source(db: DB, p: string, id: string): Promise<Source> { c
 }
 catch (e) {
     return failure(out, e);
-} Object.assign(out, { order_id: po.id, order_version: po.version, number: po.number, date: po.details.date, supplier_id: po.source_snapshot.supplier.id, supplier_name: po.source_snapshot.supplier.name, description: po.source_snapshot.description, quantity: po.source_snapshot.quantity, uom: po.source_snapshot.uom }); let acceptance; try {
+}
+    if (po.source_snapshot.group_scope)
+        return block(out, 'Inspection for a lump-sum purchase order requires item-level inspection records.');
+    Object.assign(out, { order_id: po.id, order_version: po.version, number: po.number, date: po.details.date, supplier_id: po.source_snapshot.supplier.id, supplier_name: po.source_snapshot.supplier.name, description: po.source_snapshot.description, quantity: po.source_snapshot.quantity, uom: po.source_snapshot.uom }); let acceptance; try {
     acceptance = await acceptedFact(db, p, id);
 }
 catch (e) {

@@ -20,6 +20,7 @@ export type Item = {
 };
 export type Content = Command & {
     TemplateVersion: number;
+    LumpSum?: boolean;
     Project: string;
     ProjectNumber: string;
     Client: string;

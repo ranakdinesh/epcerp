@@ -28,7 +28,25 @@ export type Technical = {
     qap_approved: boolean;
     conditions_closed: boolean;
 };
+export type GroupScope = {
+    attempt_id: string;
+    project_number: string;
+    group_name: string;
+    quotation: string;
+    finance_approved_date: string;
+    items: {
+        package_id: string;
+        item_id: string;
+        sku: string;
+        description: string;
+        uom: string;
+        quantity: string;
+        warranty: string;
+        technical: Technical;
+    }[];
+};
 export type Facts = {
+    group_scope?: GroupScope;
     project_id: string;
     package_id: string;
     project_name: string;

@@ -42,6 +42,12 @@ export function accessGuard(a: Actor, caps: Capabilities, c: Case | null, action
 export function proofGuard(c: Case, o: Offer, p: Proof | null): asserts p is Proof {
     if (!p?.effective || !p.reference || !p.fingerprint || p.vendor_id !== o.supplier_id || p.currency !== c.source_snapshot.currency || !p.quote_reference || !p.evidence_reference || p.quote_reference !== o.quote_reference || p.evidence_reference !== o.evidence_reference)
         invalid('financial_approval', 'A current matching Finance-approved quotation is required');
+    if (o.pricing_mode === 'group_total') {
+        if (c.award_reference !== p.reference || !p.group_total || o.group_total !== p.group_total ||
+            o.unit_price || o.line_total || scaled('quantity', c.source_snapshot.quantity, 4, 19, true) !== scaled('quantity', p.quantity, 4, 19, true))
+            invalid('financial_approval', 'The award must match the full Finance-approved lump-sum scope');
+        return;
+    }
     if (!p.price)
         invalid('financial_approval', 'Current approved commercial price evidence is required');
     try {

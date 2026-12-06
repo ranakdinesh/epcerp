@@ -35,6 +35,7 @@ export type Offer = {
     evidence_reference: string;
     valid_until: string;
     pricing_mode?: string;
+    group_total?: string;
     line_total?: string;
     unit_price: string;
     discount: string;
@@ -107,6 +108,7 @@ export type Capabilities = {
 };
 export type Proof = {
     price: Price | null;
+    group_total?: string;
     reference: string;
     fingerprint: string;
     vendor_id: string;

@@ -25,6 +25,7 @@ export type Order = {
     released_by_id: string;
 };
 export type Source = {
+    group_item_count?: number;
     project_id: string;
     package_id: string;
     order: Order | null;

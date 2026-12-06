@@ -3,6 +3,7 @@ import type { DB } from '../../db';
 import { AppError } from '../../errors';
 import { isoDate } from '../core/validation';
 import { indiaDate } from '../../personal-tasks/validation';
+import { get as awardHandoff } from '../awards/repository';
 import * as sourcingRepo from '../sourcing/repository';
 import * as sourcingContext from '../sourcing/context';
 import { guard as sourcingGuard, sameSource as sourcingSame, released as sourcingReleased } from '../sourcing/policy';
@@ -109,16 +110,20 @@ export async function packageFacts(db: DB, p: string, id: string, includeClientP
         }
     }
     out.push(...tf);
-    const order = await ordersRepo.get(db, p, id);
+    const award = sourcing?.award_reference && sourcing.decision_snapshot?.offer.pricing_mode === 'group_total'
+        ? await awardHandoff(db, p, sourcing.award_reference)
+        : null;
+    const orderPackage = award?.packages[0]?.id ?? id;
+    const order = await ordersRepo.get(db, p, orderPackage);
     let orderFact = fact(9);
     if (order?.is_active) {
-        if (order.project_id !== p || order.package_id !== id || order.source_snapshot.project_id !== p || order.source_snapshot.package_id !== id)
+        if (order.project_id !== p || order.package_id !== orderPackage || order.source_snapshot.project_id !== p || order.source_snapshot.package_id !== orderPackage)
             orderFact = blocked(9, 'Recorded order does not match the reporting scope');
         else if (order.state === 'draft')
             orderFact = fact(9, 'in_progress', 'Purchase order draft awaits authorized release');
         else {
             try {
-                const issued = await orderReleased(db, p, id);
+                const issued = await orderReleased(db, p, orderPackage);
                 orderFact = fact(9, 'completed', issued.number);
             }
             catch (e) {
@@ -131,12 +136,14 @@ export async function packageFacts(db: DB, p: string, id: string, includeClientP
     out.push(orderFact);
     if (includeClientPO)
         out.push(fact(21, order ? order.state === 'released' || clientCleared(order) && loiCurrent && tf[2].state === 'completed' ? 'completed' : 'in_progress' : 'not_started', 'Client stamp/sign on the exact draft PO'));
-    const acceptance = await acceptanceRepo.get(db, p, id);
+    const acceptance = await acceptanceRepo.get(db, p, orderPackage);
     let af = fact(10);
     if (acceptance?.is_active) {
-        const current = await acceptanceSource(db, p, id);
-        if (!current.order || acceptance.project_id !== p || acceptance.package_id !== id || !isDeepStrictEqual(acceptance.order_snapshot, current.order))
+        const current = await acceptanceSource(db, p, orderPackage);
+        if (!current.order || acceptance.project_id !== p || acceptance.package_id !== orderPackage || !isDeepStrictEqual(acceptance.order_snapshot, current.order))
             af = blocked(10, 'Vendor response does not match the current released order');
+        else if (acceptance.response.status === 'pending' && acceptance.response.dispatched_date)
+            af = fact(10, 'in_progress', 'PO email recorded, awaiting vendor acceptance');
         else if (acceptance.response.status !== 'pending') {
             if (!check(() => acceptanceValidate({ version: acceptance.version, action: 'record', reason: 'Validate stored reporting evidence', response: acceptance.response })) || acceptance.response.accepted_date < acceptance.order_snapshot.date)
                 af = blocked(10, 'Recorded vendor acknowledgement evidence is incomplete');
@@ -147,11 +154,11 @@ export async function packageFacts(db: DB, p: string, id: string, includeClientP
         }
     }
     out.push(af);
-    const advance = await advancesRepo.get(db, p, id);
+    const advance = await advancesRepo.get(db, p, orderPackage);
     if (advance?.is_active) {
-        const src = await advancesSource(db, p, id), s = { ...src, available: true, blockers: [] };
+        const src = await advancesSource(db, p, orderPackage), s = { ...src, available: true, blockers: [] };
         let f = fact(11);
-        if (!check(() => advancesGuard(s)) || advance.project_id !== p || advance.package_id !== id || !advancesSame(advance.source_snapshot, s))
+        if (!check(() => advancesGuard(s)) || advance.project_id !== p || advance.package_id !== orderPackage || !advancesSame(advance.source_snapshot, s))
             f = blocked(11, 'Advance evidence does not match the current order, acceptance and supplier verification');
         else if (advance.state === 'rejected')
             f = blocked(11, 'Finance rejected this advance request');
