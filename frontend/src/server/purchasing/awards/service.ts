@@ -24,13 +24,14 @@ import type { Case, Offer } from '../sourcing/types';
 import { indiaDate } from '../../personal-tasks/validation';
 import * as context from './context';
 import * as repo from './repository';
+const missingAwardPricing = 'This lump-sum quotation is Finance-approved. Preparing the award and LOI requires item amounts.';
 export async function workspace(token: string, p: string) { return transaction(async (db) => { id(p); const a = await context.authorize(db, token, p, false); let writable = true; try {
     await context.access(db, a, p, true);
 }
 catch {
     writable = false;
 } const rows = []; for (const c of await context.candidates(db, p)) {
-    const h = await repo.get(db, p, c.attempt.id), row = { loi_review_complete: false, id: c.attempt.id, bo_id: c.bo_id, group: c.attempt.group_name, vendor: c.attempt.vendor, reference: c.attempt.reference, currency: c.attempt.currency, total: c.attempt.total, items: c.lines.length, state: 'ready', packages: [] as repo.Package[] };
+    const h = await repo.get(db, p, c.attempt.id), row = { loi_review_complete: false, id: c.attempt.id, bo_id: c.bo_id, group: c.attempt.group_name, vendor: c.attempt.vendor, reference: c.attempt.reference, currency: c.attempt.currency, total: c.attempt.total, items: c.lines.length, state: 'ready', blocker: !h && c.lines.some(line => line.approval.quoted === '') ? missingAwardPricing : '', packages: [] as repo.Package[] };
     if (h) {
         const docs = (await db.query('SELECT EXISTS(SELECT 1 FROM purchase_loi_reviews r WHERE r.document_id=d.id) AS reviewed FROM purchase_loi_documents d WHERE d.project_id=$1 AND d.attempt_id=$2 ORDER BY d.version DESC,d.id', [p, c.attempt.id])).rows;
         row.loi_review_complete = !!docs[0]?.reviewed;
@@ -67,6 +68,8 @@ export async function execute(token: string, p: string, raw: Record<string, unkn
         const approval = c.attempt;
         if (!approval.reviewed_by_id || !approval.reviewed_at || !c.lines.length)
             invalid('approval', 'Finance approval evidence is incomplete');
+        if (c.lines.some(line => line.approval.quoted === ''))
+            invalid('price', missingAwardPricing);
         await requireRecordedSelfApproval(db, p, c.bo_id, approval);
         const plan = Array.from({ length: 18 }, (_, i) => ({ number: i + 3, team: 'Procurement / project team', doer_id: doer, resolver_id: resolver, planned_date: planned })), at = now(), options = await members(db);
         assign({ steps: definitions() } as workPackage, plan, options, a.id, at);

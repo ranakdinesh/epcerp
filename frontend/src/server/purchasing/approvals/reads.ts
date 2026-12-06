@@ -7,10 +7,35 @@ import { source } from './source';
 import { missing, difference, evaluate } from './policy';
 import { forbidden } from './service';
 import * as repo from './repository';
-export async function preview(token: string, p: string, b: string, key: string) { return transaction(async (db) => { const a = await actor(db, token); id(p); id(b); command({ quote_key: key, reason: 'Preview' }, 'submit'); const { caps } = await actions(db, a, p); if (!caps.read || !caps.review_read)
-    throw forbidden(); const s = await source(db, p, b), q = s.quotes.find(q => q.key === key); if (!q)
-    throw missing(); if (!q.eligible)
-    invalid('quote_key', 'Quotation is not eligible'); const alloc = new Map(s.budget?.currency === s.currency ? s.budget.allocations.filter(v => v.bo_id === b).map(v => [v.line_id, v.amount]) : []); return { quote_key: key, currency: s.currency, budget_revision: alloc.size ? s.budget!.revision : null, lines: q.lines.map(l => { const budget = alloc.get(l.line_id) ?? null, diff = budget !== null ? difference(l.quoted, budget) : null; return { line_id: l.line_id, item: l.item, quantity: l.quantity, budget, quoted: l.quoted, difference: diff !== null && !diff.startsWith('-') ? '+' + diff : diff }; }), message: alloc.size ? 'Difference = quotation minus approved item budget; + over budget, − below budget.' : 'No approved item budget in the project currency; ask Finance to approve allocations.' }; }); }
+export async function preview(token: string, p: string, b: string, key: string) {
+    return transaction(async (db) => {
+        const a = await actor(db, token);
+        id(p);
+        id(b);
+        command({ quote_key: key, reason: 'Preview' }, 'submit');
+        const { caps } = await actions(db, a, p);
+        if (!caps.read || !caps.review_read)
+            throw forbidden();
+        const s = await source(db, p, b), q = s.quotes.find(q => q.key === key);
+        if (!q)
+            throw missing();
+        if (!q.eligible)
+            invalid('quote_key', 'Quotation is not eligible');
+        const alloc = new Map(s.budget?.currency === s.currency ? s.budget.allocations.filter(v => v.bo_id === b).map(v => [v.line_id, v.amount]) : []);
+        const lines = q.lines.map(l => {
+            const budget = alloc.get(l.line_id) ?? null;
+            const quoted = l.quoted || null;
+            const diff = budget !== null && quoted !== null ? difference(quoted, budget) : null;
+            return { line_id: l.line_id, item: l.item, quantity: l.quantity, budget, quoted, difference: diff !== null && !diff.startsWith('-') ? '+' + diff : diff };
+        });
+        const message = q.lines.every(l => l.quoted === '')
+            ? 'The vendor quoted one total for the group. Item-level price differences are unavailable.'
+            : alloc.size
+                ? 'Difference = quotation minus approved item budget; + over budget, − below budget.'
+                : 'No approved item budget in the project currency; ask Finance to approve allocations.';
+        return { quote_key: key, currency: s.currency, total: q.total, budget_revision: alloc.size ? s.budget!.revision : null, lines, message };
+    });
+}
 export async function queue(token: string, offset = 0) {
     return transaction(async (db) => {
         const a = await actor(db, token);

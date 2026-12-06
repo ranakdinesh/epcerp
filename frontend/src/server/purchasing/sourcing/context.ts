@@ -87,6 +87,8 @@ export async function verify(db: DB, p: string, id: string, o: Offer): Promise<P
     const line = a.lines.find(l => l.line_id === link.line_id && l.item.id === link.item_id);
     if (!line)
         continue;
+    if (line.quoted === '')
+        invalid('financial_approval', 'The approved lump-sum quotation has no amount for this item.');
     await requireRecordedSelfApproval(db, p, link.bo_id, a);
     const price = prices.find(v => v.attempt_id === a.id && v.line_id === link.line_id && v.item_id === link.item_id && v.vendor_id === a.vendor_id && v.quote_key === a.quote_key)?.price;
     if (!price)
@@ -103,7 +105,7 @@ catch (e) {
     throw e;
 } const prices = await commercial(db, p, link.bo_id, false), out = []; for (const a of attempts)
     for (const line of a.lines) {
-        if (line.line_id !== link.line_id || line.item.id !== link.item_id)
+        if (line.line_id !== link.line_id || line.item.id !== link.item_id || line.quoted === '')
             continue;
         const raw = prices.find(v => v.attempt_id === a.id && v.line_id === link.line_id && v.item_id === link.item_id)?.price, price = raw ? scopePrice(raw, current.quantity, line.quantity) : null;
         out.push({ scoped_quantity: current.quantity, scoped_total: price ? total(priceOffer(price), current.quantity) : '', ...(price ? { price } : {}), id: a.id, vendor_id: a.vendor_id, quote_reference: a.reference, evidence_reference: a.quote_key, quantity: line.quantity, currency: a.currency, total: line.quoted });

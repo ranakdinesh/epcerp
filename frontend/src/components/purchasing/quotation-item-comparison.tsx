@@ -29,7 +29,7 @@ export function ItemComparisonMatrix({comparisons,revisions,money,onRevision,onD
    if(row.kind==="payment")return quote.payment_terms||"Not recorded";
    if(row.kind==="terms")return quote.delivery_terms||"Not recorded";
    const line=quote.lines.find(line=>line.line_id===row.line?.line_id);
-   if (quote.amount_mode==="total_only") return line?.landed == null ? "Allocation pending" : `Internal allocation ${money(line.landed)}`;
+   if (quote.amount_mode==="total_only") return line?.landed == null ? "Quoted as part of group total" : `Internal allocation ${money(line.landed)}`;
    return `Unit ${money(line?.unit_price)} · Item total ${money(line?.landed)}${line?.item_lowest?" · lowest item price":""}`;
   };
   const renderGrid=(footer?:ReactNode)=><DataGrid label={`Item comparison ${quotes[0].group_name}`} rows={rows} searchable={false} paginate={false} initialSort="order" footer={footer} columns={[

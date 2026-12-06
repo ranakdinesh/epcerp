@@ -11,7 +11,7 @@ export async function print(token: string, p: string, b: string, g: string, a = 
         tags.push('Preferred');
         notes.push(q.vendor + ' - Preferred: ' + n.preferred_comment);
     } for (const l of q.lines) {
-        const price = l.price, pricing = price ? 'Mode ' + price.pricing_mode + '; Unit ' + price.unit_price + '; discount ' + price.discount_percent + '%; tax ' + price.tax_percent + '%; charges ' + price.allocated_charges : '';
+        const price = l.price, pricing = l.quoted === '' ? 'Quoted as part of group total' : price ? 'Mode ' + price.pricing_mode + '; Unit ' + price.unit_price + '; discount ' + price.discount_percent + '%; tax ' + price.tax_percent + '%; charges ' + price.allocated_charges : '';
         const row = [q.vendor + '\n' + q.reference + ' R' + q.revision + '\n' + tags.join(' / '), l.item.description + '\n' + l.item.sku + '\n' + pricing + (l.months != null ? '\n' + l.coverage + ' ' + l.months + ' months' : '') + (l.executive_item_note ? '\n' + l.executive_item_note : ''), l.quantity + ' ' + l.item.uom, l.quoted];
         if (s.finance)
             row.push(l.budget ?? '', l.difference ?? '', (l.decision ? l.decision + ' - ' : '') + l.comment);
