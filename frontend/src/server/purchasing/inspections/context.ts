@@ -10,6 +10,8 @@ import { sameSource as sameAdvance } from '../advances/policy';
 import { released } from '../orders/reader';
 import { acceptedFact } from '../acceptance/service';
 import { clearance } from '../technical/service';
+import { get as sourcingCase } from '../sourcing/repository';
+import { get as awardHandoff } from '../awards/repository';
 import { invalid } from '../core/validation';
 import type { Source } from './types';
 export const actor = (db: DB, token: string) => requireAnyPermission(db, token, ['projects.purchase_inspection.read'], 'business');
@@ -21,24 +23,29 @@ const failure = (s: Source, e: unknown) => { if (e instanceof AppError && [422, 
 export async function source(db: DB, p: string, id: string): Promise<Source> { const { record, current } = await inspect(db, p, id), out: Source = { ...blank(p, id), available: current.project_available && current.eligible, blockers: [...current.blockers] }; for (const step of record.steps)
     if (step.number === 12 && step.state === 'blocked')
         out.blockers.push('Material inspection has an unresolved blocker'); let po; try {
-    po = await released(db, p, id);
+    const sourcing = await sourcingCase(db, p, id);
+    const award = sourcing?.award_reference && sourcing.decision_snapshot?.offer.pricing_mode === 'group_total'
+        ? await awardHandoff(db, p, sourcing.award_reference)
+        : null;
+    po = await released(db, p, award?.packages[0]?.id ?? id);
 }
 catch (e) {
     return failure(out, e);
 }
-    if (po.source_snapshot.group_scope)
-        return block(out, 'Inspection for a lump-sum purchase order requires item-level inspection records.');
-    Object.assign(out, { order_id: po.id, order_version: po.version, number: po.number, date: po.details.date, supplier_id: po.source_snapshot.supplier.id, supplier_name: po.source_snapshot.supplier.name, description: po.source_snapshot.description, quantity: po.source_snapshot.quantity, uom: po.source_snapshot.uom }); let acceptance; try {
-    acceptance = await acceptedFact(db, p, id);
+    const item = po.source_snapshot.group_scope?.items.find(item => item.package_id === id);
+    if (po.source_snapshot.group_scope && !item)
+        return block(out, 'This package is outside the released lump-sum purchase order.');
+    Object.assign(out, { order_id: po.id, order_version: po.version, number: po.number, date: po.details.date, supplier_id: po.source_snapshot.supplier.id, supplier_name: po.source_snapshot.supplier.name, description: item?.description ?? po.source_snapshot.description, quantity: item?.quantity ?? po.source_snapshot.quantity, uom: item?.uom ?? po.source_snapshot.uom }); let acceptance; try {
+    acceptance = await acceptedFact(db, p, po.package_id);
 }
 catch (e) {
     return failure(out, e);
 } if (acceptance.order_snapshot.id !== po.id || acceptance.order_snapshot.version !== po.version)
     return block(out, 'Record current unconditional vendor acceptance for this PO'); out.acceptance_id = acceptance.id; out.acceptance_version = acceptance.version;
-    const advance = await getAdvance(db, p, id);
+    const advance = await getAdvance(db, p, po.package_id);
     if (!advance?.is_active || !['disbursed', 'not_applicable'].includes(advance.state))
         return block(out, 'Finance must record advance payment or confirm no advance before inspection');
-    const advanceFacts = await advanceSource(db, p, id);
+    const advanceFacts = await advanceSource(db, p, po.package_id);
     if (!advanceFacts.available || advanceFacts.blockers.length || !sameAdvance(advance.source_snapshot, advanceFacts))
         return block(out, 'Advance disposition no longer matches the current PO and vendor acceptance');
     let approval; try {

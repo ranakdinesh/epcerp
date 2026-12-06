@@ -1,4 +1,8 @@
 import type { PackageRecord } from '../core/package-store';
+import type { StageEvidence } from '../core/stage-evidence';
+export type ReportKind = 'ir' | 'irn';
+export type ReportFile = StageEvidence & { uploaded_at: string };
+export type ReportDates = { expected_ir_date?: string; expected_irn_date?: string };
 export type Source = {
     project_id: string;
     package_id: string;
@@ -17,7 +21,8 @@ export type Source = {
     available: boolean;
     blockers: string[];
 };
-export type Report = {
+export type Report = ReportDates & {
+    files?: Partial<{ [K in ReportKind]: ReportFile }>;
     status: string;
     ir_number: string;
     irn_number: string;
@@ -36,5 +41,5 @@ export type Command = {
     version: number;
     action: string;
     reason: string;
-    report: Omit<Report, 'uom'> | null;
+    report: Omit<Report, 'uom' | 'files'> | null;
 };

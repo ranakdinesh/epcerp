@@ -39,7 +39,13 @@ export function inspection(q: InspectionInput, s: Source, today: string): Inspec
     invalid('scheduled_date', 'Provide a scheduled or actual inspection date'); for (const field of ['scheduled_date', 'actual_date'] as const)
     if (out[field] && out.call_date && out[field] < out.call_date)
         invalid(field, 'Inspection cannot precede the recorded vendor call'); if (out.actual_date && out.actual_date < s.qap_date)
-    invalid('actual_date', 'Inspect against the QAP approved before the actual visit'); if (q.witness_points.length > 100)
+    invalid('actual_date', 'Inspect against the QAP approved before the actual visit');
+    for (const field of ['expected_ir_date', 'expected_irn_date'] as const) {
+        const date = out[field], inspectionDate = out.actual_date || out.scheduled_date || s.date;
+        if (date && (!isoDate(date) || date < inspectionDate))
+            invalid(field, 'Enter an expected receipt date on or after the inspection date');
+    }
+    if (q.witness_points.length > 100)
     invalid('witness_points', 'Keep an inspection checklist within 100 points'); const codes = new Set<string>(); for (const [i, p] of q.witness_points.entries()) {
     const path = 'witness_points.' + i, code = text(path + '.code', p.code, 60), title = text(path + '.title', p.title, 1000), remarks = text(path + '.remarks', p.remarks, 2000, false), key = lower(code);
     if (codes.has(key))

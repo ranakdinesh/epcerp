@@ -14,8 +14,11 @@ const proxy = async (request: Request, context: { params: Promise<{ path?: strin
   const orderUpload=request.method==="POST"&&params.path?.length===6&&params.path[1]==="purchase-workflow"&&params.path[3]==="purchase-orders"&&params.path[4]==="uploads";
   const stageEvidenceUpload=request.method==="POST"&&params.path?.length===5&&params.path[1]==="purchase-workflow"&&["advances","client-clearance"].includes(params.path[3])&&params.path[4]==="evidence";
   const quotationReview = request.method === "POST" && params.path?.length === 5 && params.path[1] === "purchase-bo" && params.path[3] === "quotation-approvals" && (params.path[4] === "review" || params.path[4] === "print");
-  const limit = quotationReview ? 1024 * 1024 : (quotationUpload || technicalUpload || orderUpload || stageEvidenceUpload) ? 11 * 1024 * 1024 : params.path?.[3] === "indent-groups" ? 1024 * 1024 : largeDrafts.has(params.path?.[1] ?? "") ? 512 * 1024 : 64 * 1024;
-  return proxyAuthenticatedRequest(request, { params: Promise.resolve(params) }, "projects", methods, limit, technicalUpload || orderUpload || stageEvidenceUpload);
+  const reportEvidenceUpload = request.method === "POST" && params.path?.length === 6 &&
+      params.path[1] === "purchase-workflow" && params.path[3] === "inspection-report" &&
+      params.path[4] === "evidence" && ["ir", "irn"].includes(params.path[5]);
+  const limit = quotationReview ? 1024 * 1024 : (quotationUpload || technicalUpload || orderUpload || stageEvidenceUpload || reportEvidenceUpload) ? 11 * 1024 * 1024 : params.path?.[3] === "indent-groups" ? 1024 * 1024 : largeDrafts.has(params.path?.[1] ?? "") ? 512 * 1024 : 64 * 1024;
+  return proxyAuthenticatedRequest(request, { params: Promise.resolve(params) }, "projects", methods, limit, technicalUpload || orderUpload || stageEvidenceUpload || reportEvidenceUpload);
 };
 export const GET = proxy;
 export const POST = proxy;
