@@ -21,6 +21,7 @@ async function owned<S extends Source, T extends Record<S>>(db: DB, p: string, i
     get: (db: DB, p: string, id: string) => Promise<T | null>;
     source: (db: DB, p: string, id: string) => Promise<S>;
     guard: (s: S) => void;
+    matches?: (record: S, source: S) => boolean;
     pending: (r: T) => boolean;
     pendingDetails?: (r: T) => string;
     complete: (r: T, s: S) => unknown;
@@ -30,7 +31,7 @@ async function owned<S extends Source, T extends Record<S>>(db: DB, p: string, i
 }): Promise<Evidence> { const out = { number: c.number, state: 'not_started', details: '' }, r = await c.get(db, p, id); if (!r?.is_active)
     return out; const current = await c.source(db, p, id), s = { ...current, available: true, blockers: [] }; try {
     c.guard(s);
-    if (r.project_id !== p || r.package_id !== id || !sameSource(r.source_snapshot, s))
+    if (r.project_id !== p || r.package_id !== id || !(c.matches ?? sameSource)(r.source_snapshot, s))
         throw new AppError(422, 'Obsolete');
 }
 catch (e) {
@@ -60,12 +61,9 @@ import { guard as dispatchGuard, dispatched as dispatchFinal } from '../dispatch
 import { store as receiptsStore } from '../site-receipts/repository';
 import { source as receiptsSource } from '../site-receipts/context';
 import { guard as receiptsGuard, delivered as receiptsFinal } from '../site-receipts/policy';
-import { store as grnsStore } from '../grns/repository';
-import { source as grnsSource } from '../grns/context';
-import { guard as grnsGuard, issued as grnsFinal } from '../grns/policy';
 import { store as engineerStore } from '../engineer-confirmations/repository';
 import { source as engineerSource } from '../engineer-confirmations/context';
-import { guard as engineerGuard, confirmed as engineerFinal } from '../engineer-confirmations/policy';
+import { guard as engineerGuard, confirmed as engineerFinal, sameReceiptSource } from '../engineer-confirmations/policy';
 import { store as accountsStore } from '../accounts-acceptance/repository';
 import { source as accountsSource } from '../accounts-acceptance/context';
 import { guard as accountsGuard, accepted as accountsFinal } from '../accounts-acceptance/policy';
@@ -73,8 +71,5 @@ export const reports = (db: DB, p: string, id: string) => owned(db, p, id, { num
 export const clearance = (db: DB, p: string, id: string) => owned(db, p, id, { number: 15, get: clearanceStore.get, source: clearanceSource, guard: clearanceGuard, pending: r => r.clearance.status === 'pending', complete: clearanceFinal, details: r => r.clearance.mdcc_ref });
 export const dispatch = (db: DB, p: string, id: string) => owned(db, p, id, { number: 16, get: dispatchStore.get, source: dispatchSource, guard: dispatchGuard, pending: r => r.dispatch.status === 'pending', complete: dispatchFinal, details: r => r.dispatch.lr_number });
 export const receipts = (db: DB, p: string, id: string) => owned(db, p, id, { number: 17, get: receiptsStore.get, source: receiptsSource, guard: receiptsGuard, pending: r => r.receipt.status === 'pending' || r.receipt.status === 'in_transit', pendingDetails: r => r.deliveries?.length ? 'Partial site delivery recorded' : '', complete: receiptsFinal, details: r => r.receipt.arrival_date });
-const grnBase = (db: DB, p: string, id: string) => owned(db, p, id, { number: 18, get: grnsStore.get, source: grnsSource, guard: grnsGuard, pending: r => r.grn.status === 'pending', complete: grnsFinal, details: r => r.grn.grn_number });
-export const engineer = (db: DB, p: string, id: string) => owned(db, p, id, { number: 19, get: engineerStore.get, source: engineerSource, guard: engineerGuard, pending: r => r.confirmation.status === 'pending', complete: engineerFinal, details: r => r.confirmation.engineer_name });
+export const engineer = (db: DB, p: string, id: string) => owned(db, p, id, { number: 19, get: engineerStore.get, source: engineerSource, guard: engineerGuard, matches: sameReceiptSource, pending: r => r.confirmation.status === 'pending', complete: engineerFinal, details: r => r.confirmation.engineer_name });
 export const accounts = (db: DB, p: string, id: string) => owned(db, p, id, { number: 20, get: accountsStore.get, source: accountsSource, guard: accountsGuard, pending: r => r.acceptance.status === 'pending', complete: accountsFinal, details: r => r.acceptance.officer_name });
-export async function grns(db: DB, p: string, id: string) { const result = await grnBase(db, p, id); if (result.state === 'completed' && !(await grnsStore.get(db, p, id))!.grn.warranty_ref)
-    return { ...result, state: 'in_progress', details: 'Issued GRN awaits warranty reference' }; return result; }

@@ -1,39 +1,87 @@
 "use client";
-import {PurchaseSectionHeader} from "./purchase-layout";
-import {useEffect,useId,useState,type SubmitEvent} from "react";
-import {PlusIcon} from "@heroicons/react/24/outline";
-import {DataGrid,GridAction} from "@/components/ui/data-grid";
-import {RecordDrawer} from "@/components/ui/record-drawer";
-import {ValidatedForm,ValidatedInput,ValidatedLabel,ValidatedSelect,ValidatedTextarea} from "@/components/ui/validated-controls";
-import {displayServerErrors} from "@/components/ui/server-field-errors";
-import {UserIdentity} from "@/components/personal-profile";
-import {indiaDate} from "./acceptance-model";
-import {grnCommand,grnLabels,grnQuantityErrors,grnDecimalPattern,type GRNData,type GRNRecord,type GRNSource,type GRNStatus} from "./grn-model";
-const button="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50";
-const primary=`${button} border-transparent bg-blue-700 text-white`;
-const input="mt-2 block min-h-11 w-full rounded-lg border border-slate-300 bg-white p-3";
-export function GRNWorkspace({project,packageId}:{project:string;packageId:string}){
- const url=`/api/projects/${project}/purchase-workflow/${packageId}/grn`;
- const [data,setData]=useState<GRNData|null>(null),[error,setError]=useState(""),[reload,setReload]=useState(0),[action,setAction]=useState<"record"|"revise"|null>(null),[view,setView]=useState(false),[notice,setNotice]=useState("");
- useEffect(()=>{const c=new AbortController();fetch(url,{cache:"no-store",signal:c.signal}).then(async r=>{const body=await r.json();if(!r.ok)throw Error(typeof body.detail==="string"?body.detail:"Cannot load GRN");if(!c.signal.aborted){setData(body);setError("");}}).catch(e=>{if(!c.signal.aborted){setData(null);setError(e.message);}});return()=>c.abort();},[url,reload]);
- if(!data)return <section>{error?<p role="alert">{error}</p>:<p role="status">Loading GRN and Warranty…</p>}<button className={button} onClick={()=>setReload(n=>n+1)}>Retry</button></section>;
- const record=data.record,canWrite=data.actions.includes("record");
- return <section className="space-y-4"><PurchaseSectionHeader title="GRN inwarding" description={<>Record actual inwarding, accepted/rejected material quantities and optional warranty details.</>}>{canWrite&&!record&&<button className={`${primary} w-full sm:w-auto`} onClick={()=>setAction("record")}><PlusIcon className="h-5 w-5"/>Add GRN and Warranty</button>}</PurchaseSectionHeader>
- {notice&&<p role="status">{notice}</p>}{data.source.blockers.length>0&&<p role="alert">{data.source.blockers.join("; ")}</p>}{data.task_only&&<p className="text-sm">Your assigned GRN and Warranty task only.</p>}
- <GRNSourceDetails source={data.source}/>
- {record?<><DataGrid<GRNRecord> label="GRN inwarding records" rows={[record]} columns={[{key:"number",label:"GRN",value:r=>r.grn.grn_number||"Pending"},{key:"status",label:"Status",value:r=>grnLabels[r.grn.status]},{key:"date",label:"GRN date",value:r=>r.grn.grn_date||"Pending"},{key:"received",label:"Received",value:r=>`${r.grn.received_qty} ${r.grn.uom}`},{key:"accepted",label:"Accepted",value:r=>`${r.grn.accepted_qty} ${r.grn.uom}`},{key:"rejected",label:"Rejected",value:r=>`${r.grn.rejected_qty} ${r.grn.uom}`}]} actions={()=><><GridAction kind="view" label="View GRN and Warranty" onClick={()=>setView(true)}/>{canWrite&&<GridAction kind="edit" label="Edit GRN and Warranty" onClick={()=>setAction("record")}/>}</>}/>
- {data.actions.includes("revise")&&<button className={button} onClick={()=>setAction("revise")}>Start grn revision</button>}
- {record.grn.status==="issued"&&<p className="text-sm">Issued inwarding evidence is retained. Corrections require a reasoned revision. Engineer confirmation and Accounts acceptance remain separate steps.</p>}
-</>:<p>No GRN has been recorded for this package.</p>}
- {action&&<GRNEditor key={`${record?.version??0}:${action}`} data={data} action={action} url={url} close={()=>setAction(null)} saved={next=>{setData(next);setAction(null);setNotice("GRN inwarding saved.");}}/>}
- {view&&record&&<RecordDrawer title="GRN and Warranty details" wide onClose={()=>setView(false)}><GRNDetails record={record}/></RecordDrawer>}
- </section>;
+
+import { useEffect, useState } from "react";
+import { DataGrid, GridAction } from "@/components/ui/data-grid";
+import { RecordDrawer } from "@/components/ui/record-drawer";
+import { read } from "./data";
+import { grnLabels, type GRNData, type GRNRecord } from "./grn-model";
+import { PurchaseSectionHeader } from "./purchase-layout";
+
+type Summary = {
+  id: string;
+  package_id: string;
+  code: string;
+  description: string;
+  status: "pending" | "issued";
+  grn_number: string;
+  grn_date: string;
+};
+
+export function GRNArchive({ project }: { project: string }) {
+  const [rows, setRows] = useState<Summary[] | null>(null);
+  const [error, setError] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    read<Summary[]>(`/api/purchase-fms/projects/${project}/grn-archive`, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setRows(data.map(row=>({...row,id:row.package_id}))); })
+      .catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    return () => controller.abort();
+  }, [project]);
+
+  return <section className="space-y-4">
+    <PurchaseSectionHeader title="GRN archive" description="View existing GRN inwarding and warranty records."/>
+    {error && <p role="alert">{error}</p>}
+    {!error && <DataGrid<Summary> label="Archived GRN records" rows={rows ?? []}
+      loading={rows === null} initialSort="grn_date" columns={[
+        {key:"grn_number",label:"GRN",value:row=>row.grn_number||"Pending"},
+        {key:"grn_date",label:"GRN date",value:row=>row.grn_date},
+        {key:"item",label:"Item",value:row=>row.description},
+        {key:"status",label:"Recorded status",value:row=>grnLabels[row.status]},
+      ]} actions={row=><GridAction kind="view" label={`View GRN ${row.grn_number||row.code}`} onClick={()=>setSelected(row.package_id)}/>}/>}
+    {selected && <RecordDrawer title="Archived GRN and Warranty" wide onClose={()=>setSelected(null)}>
+      <ArchiveRecord project={project} packageId={selected}/>
+    </RecordDrawer>}
+  </section>;
 }
-function GRNSourceDetails({source:s}:{source:GRNSource}){return <section className="space-y-2 rounded-xl border p-4 text-sm"><h3 className="font-semibold">Current physical site receipt source</h3><div className="grid gap-2 sm:grid-cols-2"><p>PO: {s.number||"Pending"}</p><p>Supplier: {s.supplier_name||"Pending"}</p><p className="break-words">{s.description}</p><p>Cleared allowance: {s.cleared_quantity} {s.uom}</p><p>Actual arrival: {s.arrival_date||"Pending"}</p><p>Receiving officer: {s.receiving_officer||"Pending"}</p><p>Packages: {s.packages_received} · {s.packages_condition?.replaceAll("_"," ")}</p><p>Receipt revision: {s.receipt_revision||"Pending"} · Version {s.receipt_version||"Pending"}</p>{s.transit_damage_notes&&<p className="whitespace-pre-wrap break-words sm:col-span-2">Transit damage: {s.transit_damage_notes}</p>}</div><p>Record the actual reviewed material breakdown. Physical packages and accepted material are separate quantities.</p></section>;}
-const grnFields=[{name:"grn_number",label:"Official GRN number",max:200},{name:"grn_date",label:"Actual GRN date",date:true},{name:"received_qty",label:"Received quantity",quantity:true},{name:"accepted_qty",label:"Accepted quantity",quantity:true},{name:"rejected_qty",label:"Rejected quantity",quantity:true},{name:"store_keeper_name",label:"Store keeper / issuer",max:300},{name:"warranty_ref",label:"Manufacturer warranty reference",max:200},{name:"warranty_valid_until",label:"Warranty valid until",date:true},{name:"remarks",label:"Inwarding / binning remarks",max:4000},{name:"file_name",label:"GRN / warranty document reference (file not uploaded)",max:500}] as const;
-function GRNDetails({record}:{record:GRNRecord}){const d=record.grn;return <section className="space-y-4 text-sm"><GRNSourceDetails source={record.source_snapshot}/><dl className="grid gap-3 sm:grid-cols-2"><div><dt className="font-semibold">Status</dt><dd>{grnLabels[d.status]}</dd></div>{grnFields.map(f=><div key={f.name} className="min-w-0"><dt className="font-semibold">{f.label}</dt><dd className="mt-1 whitespace-pre-wrap break-words">{d[f.name]||"Not recorded"}</dd></div>)}</dl><p>Created by <UserIdentity id={record.created_by_id} name="GRN creator"/> · {new Date(record.created_at).toLocaleString()}</p><p>Updated by <UserIdentity id={record.updated_by_id} name="GRN recorder"/> · {new Date(record.updated_at).toLocaleString()} · Version {record.version} · Revision {record.revision}</p></section>;}
-function GRNEditor({data,action,url,close,saved}:{data:GRNData;action:"record"|"revise";url:string;close:()=>void;saved:(data:GRNData)=>void}){
- const formId=useId(),r=data.record?.grn;const [status,setStatus]=useState<GRNStatus>(r?.status??"pending"),[busy,setBusy]=useState(false),[error,setError]=useState("");const issued=status==="issued";const [quantities,setQuantities]=useState({received_qty:r?.received_qty??"0",accepted_qty:r?.accepted_qty??"0",rejected_qty:r?.rejected_qty??"0"});const quantityErrors=grnQuantityErrors(status,quantities.received_qty,quantities.accepted_qty,quantities.rejected_qty,data.source.cleared_quantity);
- async function submit(event:SubmitEvent<HTMLFormElement>){event.preventDefault();const form=event.currentTarget;if(action==="record"&&Object.keys(quantityErrors).length){const first=form.elements.namedItem(Object.keys(quantityErrors)[0]);if(first instanceof HTMLInputElement)first.focus();return;}setBusy(true);setError("");try{const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(grnCommand(data.record?.version??0,action,new FormData(form)))});const body=await response.json();if(!response.ok){if(!displayServerErrors(form,body))setError(typeof body.detail==="string"?body.detail:"Cannot save grn. Your draft is retained; review current source and version before retrying.");return;}saved(body);}catch{setError("Cannot save grn. Your draft is retained; check saved state before retrying.");}finally{setBusy(false);}}
- return <RecordDrawer title={action==="revise"?"Start grn revision":data.record?"Edit GRN and Warranty":"Add GRN and Warranty"} wide onClose={close} footer={<div className="flex justify-end gap-3"><button type="button" className={button} disabled={busy} onClick={close}>Cancel</button><button type="submit" form={formId} className={primary} disabled={busy}>{busy?"Saving…":action==="revise"?"Start revision":"Save changes"}</button></div>}><ValidatedForm id={formId} onSubmit={submit} className="space-y-5"><GRNSourceDetails source={data.source}/>{action==="revise"?<p className="text-sm">Reset GRN to pending and capture the current physical receipt. Prior quantities, warranty details and actor history remain available for review.</p>:<fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2"><ValidatedLabel className="block text-sm font-semibold">GRN status<ValidatedSelect name="status" required value={status} onChange={e=>setStatus(e.target.value as GRNStatus)} className={input}>{Object.entries(grnLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</ValidatedSelect></ValidatedLabel>{grnFields.map(f=><ValidatedLabel key={f.name} className={`block text-sm font-semibold ${f.name==="remarks"||f.name==="file_name"?"sm:col-span-2":""}`}>{f.label}{f.name==="remarks"?<ValidatedTextarea name={f.name} maxLength={4000} defaultValue={r?.remarks??""} className={input}/>:"quantity" in f?<ValidatedInput name={f.name} type="text" inputMode="decimal" pattern={grnDecimalPattern} title="Use a nonnegative decimal with at most six decimal places and twelve integral digits." required={issued&&f.name==="received_qty"} value={quantities[f.name]} onChange={e=>{const value=e.target.value;setQuantities(q=>({...q,[f.name]:value}));}} error={quantityErrors[f.name]} className={input}/>:<ValidatedInput name={f.name} type={"date" in f?"date":"text"} required={issued&&["grn_number","grn_date"].includes(f.name)} min={f.name==="grn_date"?data.source.arrival_date:undefined} max={f.name==="grn_date"?indiaDate():undefined} maxLength={"max" in f?f.max:undefined} defaultValue={r?.[f.name]??""} className={input}/>}</ValidatedLabel>)}<p className="text-sm sm:col-span-2">Material unit: {data.source.uom}. Partial classification is allowed; accepted plus rejected cannot exceed received quantity. Warranty details remain optional.</p></fieldset>}<ValidatedLabel className="block text-sm font-semibold">Reason<ValidatedTextarea name="reason" required disabled={busy} maxLength={2000} className={input}/></ValidatedLabel>{error&&<p role="alert">{error}</p>}</ValidatedForm></RecordDrawer>;
+
+function ArchiveRecord({ project, packageId }: { project: string; packageId: string }) {
+  const [data, setData] = useState<GRNData | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    read<GRNData>(`/api/projects/${project}/purchase-workflow/${packageId}/grn`, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setData(result); })
+      .catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    return () => controller.abort();
+  }, [project, packageId]);
+
+  if (error) return <p role="alert">{error}</p>;
+  if (!data?.record) return <p role="status">Loading GRN…</p>;
+  return <section className="space-y-4">
+    <GRNDetails record={data.record}/>
+    {data.history.length > 1 && <details>
+      <summary className="cursor-pointer font-semibold">Record history</summary>
+      <ul className="mt-2 space-y-3">{data.history.map(event => <li key={event.id} className="rounded-lg border p-3">
+        <details>
+          <summary className="cursor-pointer">{event.reason} · {new Date(event.at).toLocaleString("en-IN")}</summary>
+          <GRNDetails record={event.after}/>
+        </details>
+      </li>)}</ul>
+    </details>}
+  </section>;
+}
+
+function GRNDetails({ record }: { record: GRNRecord }) {
+  const g = record.grn;
+  const fields = [
+    ["GRN",g.grn_number], ["Date",g.grn_date], ["Status",grnLabels[g.status]], ["PO",record.source_snapshot.number],
+    ["Item",record.source_snapshot.description], ["Received",`${g.received_qty} ${g.uom}`],
+    ["Accepted",`${g.accepted_qty} ${g.uom}`], ["Rejected",`${g.rejected_qty} ${g.uom}`],
+    ["Store keeper",g.store_keeper_name], ["Remarks",g.remarks], ["Warranty reference",g.warranty_ref],
+    ["Warranty valid until",g.warranty_valid_until], ["Document reference",g.file_name],
+  ];
+  return <dl className="grid gap-3 sm:grid-cols-2">{fields.map(([label,value])=><div className="min-w-0" key={label}>
+    <dt className="font-semibold">{label}</dt><dd className="whitespace-pre-wrap break-words">{value||"Not recorded"}</dd>
+  </div>)}</dl>;
 }

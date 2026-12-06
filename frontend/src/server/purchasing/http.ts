@@ -69,6 +69,8 @@ export async function handlePurchasing(request: Request) {
                 const p = parts[2];
                 if (n === 3 && m === 'GET')
                     return json(await workspace.context(token, p));
+                if (n === 4 && parts[3] === 'grn-archive' && m === 'GET')
+                    return json(await grns.archive(token, p));
                 if (n === 4 && parts[3] === 'assignment-options' && m === 'GET')
                     return json(await ownership.options(token, p));
                 if (n === 4 && parts[3] === 'owner' && m === 'PATCH')

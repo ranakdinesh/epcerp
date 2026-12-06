@@ -10,6 +10,7 @@ import { instant, now } from '../core/time';
 import { invalid, isoDate, object, string, version, PurchaseError } from '../core/validation';
 import { sameSource } from '../orders/policy';
 import { id } from '../sourcing/values';
+import { access as engineerAccess } from '../engineer-confirmations/context';
 import * as context from './context';
 import { accessGuard, apply, can, guard, missing, stale } from './policy';
 import { store } from './repository';
@@ -44,7 +45,7 @@ async function open(db: DB, token: string, project: string, pkg: string, write =
 }
 
 async function view(db: DB, w: Awaited<ReturnType<typeof open>>) {
-    const { caps, record, source } = w;
+    const { actor, caps, record, source } = w;
     const ready = source.available && !source.blockers.length;
     const current = !!record && ready && sameSource(record.source_snapshot, source);
     const deliveries = current ? record.deliveries ?? [] : [];
@@ -62,6 +63,7 @@ async function view(db: DB, w: Awaited<ReturnType<typeof open>>) {
         can_receive: ready && caps.write && caps.work && !completed && (!record || current),
         can_revise: ready && caps.write && caps.work && !!record && !current,
         can_upload_warranty: ready && caps.write && caps.work,
+        can_open_engineer: completed && (await engineerAccess(db, actor, source.project_id, source.package_id)).read,
         warranties,
     };
 }

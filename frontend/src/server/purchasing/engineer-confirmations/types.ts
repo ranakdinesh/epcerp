@@ -1,16 +1,16 @@
 import type { PackageRecord } from '../core/package-store';
-import type { Source as GRNSource } from '../grns/types';
-export type Source = GRNSource & {
-    grn_id: string;
-    grn_version: number;
-    grn_revision: number;
-    grn_number: string;
-    grn_date: string;
-    received_qty: string;
-    accepted_qty: string;
-    rejected_qty: string;
-    warranty_ref: string;
-    warranty_valid_until: string;
+import type { DeliveredSource } from '../site-receipts/types';
+export type Source = DeliveredSource & {
+    grn_id?: string;
+    grn_version?: number;
+    grn_revision?: number;
+    grn_number?: string;
+    grn_date?: string;
+    received_qty?: string;
+    accepted_qty?: string;
+    rejected_qty?: string;
+    warranty_ref?: string;
+    warranty_valid_until?: string;
 };
 export type Confirmation = {
     status: string;

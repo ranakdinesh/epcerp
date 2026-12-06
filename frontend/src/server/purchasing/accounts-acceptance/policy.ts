@@ -8,10 +8,10 @@ import type { Actor } from '../core/access';
 import type { Capabilities } from '../inspections/types';
 import type { Record, Acceptance, Source, Command } from './types';
 export const forbidden = () => new PurchaseError(403, 'Current acceptance permission and Step 20 scope are required');
-export const missing = () => new PurchaseError(404, 'Accounts acceptance or current issued GRN not found');
+export const missing = () => new PurchaseError(404, 'Accounts acceptance or current engineer confirmation not found');
 export const stale = () => new PurchaseError(409, 'Acceptance or GRN evidence changed; retain your draft, reload and review');
-export function guard(s: Source) { engineerGuard(s); id(s.engineer_id); if (s.engineer_version < 1 || s.engineer_revision < 1 || !isoDate(s.confirmation_date) || s.confirmation_date < s.grn_date || !s.engineer_name || !/^[A-Z]{3}$/.test(s.currency))
-    invalid('source', 'Use the actual current issued GRN and its clearance evidence'); }
+export function guard(s: Source) { engineerGuard(s); id(s.engineer_id); if (s.engineer_version < 1 || s.engineer_revision < 1 || !isoDate(s.confirmation_date) || s.confirmation_date < s.arrival_date || !s.engineer_name || !/^[A-Z]{3}$/.test(s.currency))
+    invalid('source', 'Use the current engineer confirmation and completed site receipt'); }
 export function accessGuard(a: Actor, c: Capabilities, write: boolean) { if (!a.active || !a.id)
     throw new PurchaseError(401, 'Authentication required'); if (!c.read || write && (!c.write || !c.work))
     throw forbidden(); }

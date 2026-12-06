@@ -226,7 +226,7 @@ export async function packageFacts(db: DB, p: string, id: string, includeClientP
             if (mail?.state === 'sent') out.push(fact(22, 'completed', 'Client dispatch-clearance email recorded'));
         }
     }
-    for (const read of [later.clearance, later.dispatch, later.receipts, later.grns, later.engineer, later.accounts])
+    for (const read of [later.clearance, later.dispatch, later.receipts, later.engineer, later.accounts])
         out.push(await read(db, p, id));
     return out;
 }

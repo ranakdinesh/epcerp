@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type SubmitEvent } from "react";
+import { EngineerWorkspace } from "./engineer-workspace";
 import { UserIdentity } from "@/components/personal-profile";
 import { ValidatedForm, ValidatedInput, ValidatedLabel, ValidatedSelect, ValidatedTextarea } from "@/components/ui/validated-controls";
 import { serverErrorMessage } from "@/components/ui/server-field-errors";
@@ -13,7 +14,7 @@ type Proof = { file: File; location: Location };
 type Receipt = {
   po: string; item: string; lr: string; uom: string; dispatch_date: string; today: string; blockers: string[];
   version: number; dispatch_version: number; expected: string; received: string; remaining: string;
-  completed: boolean; legacy: boolean; can_receive: boolean; can_revise: boolean; can_upload_warranty: boolean;
+  completed: boolean; can_open_engineer: boolean; legacy: boolean; can_receive: boolean; can_revise: boolean; can_upload_warranty: boolean;
   deliveries: { quantity: string; arrival_date: string; actor_id: string; recorded_at: string; photos: (FileReference & Location)[] }[];
   warranties: { file: FileReference; uploaded_at: string; uploaded_by_id: string }[];
 };
@@ -66,6 +67,7 @@ function normalizedQuantity(value: string) {
 export function ReceiptWorkspace({ project, packageId }: { project: string; packageId: string }) {
   const url = `/api/projects/${project}/purchase-workflow/${packageId}/site-receipt`;
   const [data, setData] = useState<Receipt | null>(null);
+  const [showEngineer, setShowEngineer] = useState(false);
   const [quantity, setQuantity] = useState("");
   const [photos, setPhotos] = useState<Proof[]>([]);
   const [capturing, setCapturing] = useState(false);
@@ -173,6 +175,11 @@ export function ReceiptWorkspace({ project, packageId }: { project: string; pack
     finally { setBusy(null); }
   }
 
+  if (data?.can_open_engineer && showEngineer) return <section className="space-y-4">
+    <button type="button" className={secondary} onClick={()=>setShowEngineer(false)}>Back to site receipt</button>
+    <EngineerWorkspace project={project} packageId={packageId}/>
+  </section>;
+
   const markingDone = data && normalizedQuantity(quantity) === data.remaining;
   return <section className="mx-auto w-full max-w-3xl space-y-5">
     <PurchaseSectionHeader title="Material Received at Site" description={data?.po ? `${data.po} · ${data.item}` : undefined}/>
@@ -190,6 +197,8 @@ export function ReceiptWorkspace({ project, packageId }: { project: string; pack
           <div key={label} className="min-w-0"><dt>{label}</dt><dd className="break-words font-semibold">{value} {data.uom}</dd></div>)}
       </dl>
       {data.lr && <p className="text-sm">LR {data.lr} · Dispatched {dayLabel(data.dispatch_date)}</p>}
+      {data.can_open_engineer && <button type="button" className={secondary}
+        onClick={()=>setShowEngineer(true)}>Open PE Site Confirmation</button>}
       {data.legacy && <p className="text-sm">This receipt was completed before photo evidence was introduced.</p>}
     </section>}
 

@@ -7,10 +7,14 @@ import { stageAccess } from '../core/stage-access';
 import { dispatchedFact } from '../dispatch/service';
 import { blankSource as dispatchBlank } from '../dispatch/context';
 import { invalid } from '../core/validation';
-import type { Source } from './types';
+import type { DeliveredSource, Source } from './types';
 export const actor = (db: DB, token: string) => requireAnyPermission(db, token, ['projects.purchase_site_receipts.read'], 'business');
 export const access = (db: DB, a: Actor, p: string, id: string) => stageAccess(db, a, p, id, 'projects.purchase_site_receipts', 17);
 export const blankSource = (p: string, id: string): Source => ({ ...dispatchBlank(p, id), dispatch_id: '', dispatch_version: 0, dispatch_revision: 0, dispatch_date: '', lr_number: '', transporter_name: '' });
+export const blankDeliveredSource = (p: string, id: string): DeliveredSource => ({
+    ...blankSource(p, id), receipt_id: '', receipt_version: 0, receipt_revision: 0,
+    arrival_date: '', receiving_officer: '', packages_received: 0, packages_condition: '', transit_damage_notes: '', gate_entry_ref: '',
+});
 export async function source(db: DB, p: string, id: string): Promise<Source> { const { record, current } = await inspect(db, p, id), out: Source = { ...blankSource(p, id), available: current.project_available && current.eligible, blockers: [...current.blockers] }; for (const step of record.steps)
     if (step.number === 17 && step.state === 'blocked')
         out.blockers.push('Site material receipt has an unresolved blocker'); let actual; try {

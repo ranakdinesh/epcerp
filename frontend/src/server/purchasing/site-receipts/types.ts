@@ -9,6 +9,17 @@ export type Source = DispatchSource & {
     lr_number: string;
     transporter_name: string;
 };
+export type DeliveredSource = Source & {
+    receipt_id: string;
+    receipt_version: number;
+    receipt_revision: number;
+    arrival_date: string;
+    receiving_officer: string;
+    packages_received: number;
+    packages_condition: string;
+    transit_damage_notes: string;
+    gate_entry_ref: string;
+};
 export type Receipt = {
     status: string;
     arrival_date: string;
