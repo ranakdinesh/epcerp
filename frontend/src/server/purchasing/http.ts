@@ -1,7 +1,7 @@
 import 'server-only';
 import { AppError } from '../errors';
 import { PurchaseError, invalid, object, uuid, version } from './core/validation';
-import { json, body, query, binary, multipart } from './http-input';
+import { json, body, query, binary, deliveryMultipart, multipart } from './http-input';
 import * as materials from './materials/service';
 import * as bo from './bo/service';
 import { chooseProjectVendors, typeIndentDocument, typeIndents } from './type-indents/service';
@@ -30,6 +30,7 @@ import * as clientClearance from './client-clearance/service';
 import * as clearanceReceipt from './client-clearance/receipt';
 import * as dispatch from './dispatch/service';
 import * as siteReceipts from './site-receipts/service';
+import * as delivery from './site-receipts/deliveries';
 import * as grns from './grns/service';
 import * as engineerConfirmations from './engineer-confirmations/service';
 import * as accountsAcceptance from './accounts-acceptance/service';
@@ -54,6 +55,8 @@ export async function handlePurchasing(request: Request) {
             if (n === 1 && m === 'GET')
                 return json(await workspace.dashboard(token, q));
             query(q);
+            if (n === 2 && parts[1] === 'assigned-receipts' && m === 'GET')
+                return json(await delivery.assigned(token));
             if (n === 2 && parts[1] === 'application-settings') {
                 if (m === 'GET') return json(await purchaseSettings(token));
                 if (m === 'PATCH') return json(await purchaseSettings(token, await body(request, ['item_list_mode'], 4096)));
@@ -360,6 +363,26 @@ export async function handlePurchasing(request: Request) {
                 }
                 if (n === 8 && m === 'GET') {
                     const result = await inspectionReports.download(token, p, id, parts[6], parts[7]);
+                    return binary(result.data, result.file.name, result.file.mime, true);
+                }
+            }
+            if (sub === 'site-receipt') {
+                if (n === 6 && parts[5] === 'deliveries') {
+                    if (m === 'GET') return json(await delivery.workspace(token, p, id));
+                    if (m === 'POST') {
+                        const { files, reason } = await deliveryMultipart(request);
+                        let command: unknown;
+                        try { command = JSON.parse(reason); } catch { invalid('body', 'Include the delivery details and photo locations'); }
+                        return json(await delivery.recordDelivery(token, p, id, command, files));
+                    }
+                }
+                if (n === 6 && parts[5] === 'warranty') {
+                    if (m === 'GET') return json(await delivery.workspace(token, p, id));
+                    if (m === 'POST') return json(await delivery.uploadWarranty(token, p, id, await multipart(request)));
+                }
+                const kind = parts[5];
+                if (n === 7 && m === 'GET' && (kind === 'photos' || kind === 'warranty')) {
+                    const result = await delivery.download(token, p, id, parts[6], kind);
                     return binary(result.data, result.file.name, result.file.mime, true);
                 }
             }

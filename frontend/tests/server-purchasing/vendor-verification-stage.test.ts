@@ -273,13 +273,13 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         assert.equal(profile.status, 200);
         let packageIDs: string[];
         const fullProjectPath = '/projects/' + project;
-        const download = async (path: string) => {
+        const download = async (path: string, mime = 'application/pdf') => {
             const response = await handlePurchasing(new Request('http://fixture.invalid/api/v1' + fullProjectPath + path,
                 { headers: { Authorization: 'Bearer ' + buyer } }));
             if (!response.ok) throw Error(await response.text());
-            assert.equal(response.headers.get('content-type'), 'application/pdf');
+            assert.equal(response.headers.get('content-type'), mime);
             const data = Buffer.from(await response.arrayBuffer());
-            assert.equal(data.subarray(0, 5).toString(), '%PDF-');
+            if (mime === 'application/pdf') assert.equal(data.subarray(0, 5).toString(), '%PDF-');
             return data;
         };
         if (groupTotal) {
@@ -821,6 +821,93 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
 
 
 
+        const siteRole = await createRole(managerName + '-site', [
+            'projects.purchase_workflow.execute', 'projects.purchase_site_receipts.read', 'projects.purchase_site_receipts.write',
+        ]);
+        const siteUser = async () => {
+            const id = randomUUID(), username = 'site' + id.replaceAll('-', '').slice(0, 16);
+            await sql.query(`INSERT INTO auth.users(id,username,email,password_hash,is_active,is_superuser)
+                SELECT $1,$2,$3,password_hash,true,false FROM auth.users WHERE id=$4`,
+            [id, username, username + '@fixture.invalid', buyerID]);
+            await sql.query('INSERT INTO auth.user_roles(user_id,role_id) VALUES($1,$2)', [id, siteRole.id]);
+            return { id, token: (await login(username, password)).access_token };
+        };
+        const receiver = await siteUser(), unrelatedSiteUser = await siteUser();
+        const assignedPath = '/purchase-fms/assigned-receipts';
+        assert.deepEqual(await get(handlePurchasing, assignedPath, receiver.token), []);
+        for (const itemPackage of packageIDs) {
+            const itemPath = '/purchase-workflow/' + itemPackage;
+            const workflow = await readPurchase(fullProjectPath + itemPath);
+            await purchase(itemPath + '/assignments', { version: workflow.package.version, rows: [
+                { number: 17, team: 'Site', doer_id: receiver.id, resolver_id: financeID, planned_date: due },
+            ] });
+            const assigned = await get(handlePurchasing, assignedPath, receiver.token);
+            assert.ok(assigned.some((row: { project_id: string; package_id: string }) => row.project_id === project && row.package_id === itemPackage));
+            assert.ok(assigned.every((row: { project_id: string }) => row.project_id === project));
+            assert.deepEqual(await get(handlePurchasing, assignedPath, unrelatedSiteUser.token), []);
+            const sitePath = fullProjectPath + itemPath + '/site-receipt';
+            const loadReceipt = () => get(handlePurchasing, sitePath + '/deliveries', receiver.token);
+            const unassigned = await handlePurchasing(new Request('http://fixture.invalid/api/v1' + sitePath + '/deliveries', {
+                headers: { Authorization: 'Bearer ' + unrelatedSiteUser.token },
+            }));
+            assert.equal(unassigned.status, 403);
+            const awaiting = await loadReceipt();
+            assert.equal(awaiting.can_receive, true);
+            assert.equal(awaiting.received, '0');
+            assert.equal(awaiting.remaining, awaiting.expected);
+            const location = { latitude: 31.631, longitude: 74.882, accuracy: 8, located_at: new Date().toISOString() };
+            const firstQuantity = String(Number(awaiting.expected) / 2);
+            const receiptInput = { version: awaiting.version, dispatch_version: awaiting.dispatch_version,
+                received_quantity: firstQuantity, arrival_date: date, packages_received: 1, packages_condition: 'intact',
+                locations: [location, location] };
+            async function submitPhotos(body: object, count: number) {
+                const form = new FormData();
+                form.set('reason', JSON.stringify(body));
+                for (let i = 0; i < count; i++)
+                    form.set(i ? 'file_' + (i + 1) : 'file', new Blob([new Uint8Array(png)], { type: 'image/png' }), 'delivery-' + i + '.png');
+                const response = await handlePurchasing(new Request('http://fixture.invalid/api/v1' + sitePath + '/deliveries', {
+                    method: 'POST', headers: { Authorization: 'Bearer ' + receiver.token }, body: form,
+                }));
+                return { status: response.status, body: await response.json() };
+            }
+            assert.equal((await submitPhotos({ ...receiptInput, locations: [] }, 0)).status, 422);
+            assert.equal((await submitPhotos({ ...receiptInput, locations: [{ ...location, latitude: 181 }] }, 1)).status, 422);
+            assert.equal((await submitPhotos({ ...receiptInput, received_quantity: '999999' }, 2)).status, 422);
+            const partialResponse = await submitPhotos(receiptInput, 2);
+            assert.equal(partialResponse.status, 200, JSON.stringify(partialResponse.body));
+            const partial = partialResponse.body;
+            assert.equal(partial.completed, false);
+            assert.equal(partial.received, firstQuantity);
+            assert.equal(partial.deliveries[0].actor_id, receiver.id);
+            assert.equal(partial.deliveries[0].photos.length, 2);
+            assert.equal(partial.deliveries[0].photos[0].latitude, location.latitude);
+            assert.equal((await projectProgress()).completed_steps.includes(17), false);
+            assert.equal((await submitPhotos(receiptInput, 2)).status, 409);
+
+            const finalResponse = await submitPhotos({
+                ...receiptInput, version: partial.version, received_quantity: partial.remaining, locations: [location],
+            }, 1);
+            assert.equal(finalResponse.status, 200, JSON.stringify(finalResponse.body));
+            const delivered = finalResponse.body;
+            assert.equal(delivered.completed, true);
+            assert.equal(delivered.received, awaiting.expected);
+            assert.equal(delivered.remaining, '0');
+            assert.equal(delivered.deliveries.length, 2);
+            assert.equal(delivered.warranties.length, 0);
+            assert.deepEqual(await download(itemPath + '/site-receipt/photos/' + delivered.deliveries[0].photos[0].id, 'image/png'), png);
+            const form = new FormData();
+            form.set('file', new Blob([new Uint8Array(pdf)], { type: 'application/pdf' }), 'qa-warranty.pdf');
+            const warrantyResponse = await handlePurchasing(new Request('http://fixture.invalid/api/v1' + sitePath + '/warranty', {
+                method: 'POST', headers: { Authorization: 'Bearer ' + receiver.token }, body: form,
+            }));
+            const warranty = await warrantyResponse.json();
+            assert.equal(warrantyResponse.status, 200, JSON.stringify(warranty));
+            assert.equal(warranty.version, delivered.version);
+            assert.equal(warranty.completed, true);
+            assert.equal(warranty.warranties[0].uploaded_by_id, receiver.id);
+            assert.deepEqual(await download(itemPath + '/site-receipt/warranty/' + warranty.warranties[0].file.id), pdf);
+        }
+        assert.ok((await projectProgress()).completed_steps.includes(17));
     } finally {
         await sql.query('UPDATE auth.users SET is_active=false WHERE id=$1', [financeID]);
         storage.kill();

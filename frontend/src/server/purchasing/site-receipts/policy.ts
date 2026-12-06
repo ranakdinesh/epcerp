@@ -46,6 +46,7 @@ const blank = (): Receipt => ({ status: 'pending', arrival_date: '', receiving_o
 export function apply(base: Record | null, a: Actor, c: Capabilities, raw: Command, s: Source, at: string, newID: string): Record { const q = validate(raw); can(base, a, c, q.action, s); if (q.version !== (base?.version ?? 0))
     throw stale(); const out: Record = base ? structuredClone(base) : { id: newID, project_id: s.project_id, package_id: s.package_id, version: 0, revision: 1, source_snapshot: structuredClone(s), receipt: blank(), is_active: true, created_at: at, updated_at: at, created_by_id: a.id, updated_by_id: a.id }; id(out.id); id(a.id); if (q.action === 'revise') {
     out.revision++;
+    delete out.deliveries;
     out.source_snapshot = structuredClone(s);
     out.receipt = blank();
 }
