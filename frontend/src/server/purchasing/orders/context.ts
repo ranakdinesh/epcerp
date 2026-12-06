@@ -99,11 +99,11 @@ export async function source(db: DB, p: string, id: string): Promise<Source> {
         items.push({ package_id: pkg.id, item_id, sku, description, uom, quantity, technical, warranty });
     }
     const approved = (await candidates(db, p)).find(candidate => candidate.attempt.id === award.attempt_id);
-    if (!approved?.lump_sum || !approved.attempt.reviewed_at)
+    if (!approved?.lump_sum || !approved.quote || !approved.attempt.reviewed_at)
         return block(out, 'Current lump-sum quotation approval is unavailable.');
     const parent = await project(db, p);
     out.group_scope = { attempt_id: award.attempt_id, items, project_number: parent.project_number,
-        group_name: approved.attempt.group_name, quotation: approved.attempt.reference,
+        group_name: approved.attempt.group_name, quotation: approved.attempt.reference, delivery_terms: approved.quote.delivery_terms,
         finance_approved_date: indiaDate(new Date(approved.attempt.reviewed_at)) };
     out.description = items.map(item => item.description).join(' · ');
     return out;

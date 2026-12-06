@@ -67,7 +67,10 @@ export async function render(c: Content, version: number) {
             p.paragraph(c.ApprovedTerms);
         for (const [i, item] of c.Items.entries()) {
             p.paragraph('Item ' + (i + 1) + ': ' + item.Description.split(' · ')[0], true, 9.5);
-            p.paragraph('Delivery: ' + item.DeliveryDays + ' days, as quoted. Payment: ' + item.Payment + '. Warranty / guarantee: ' + item.Warranty + '.', false, 9.5);
+            const delivery = c.LumpSum && item.DeliveryDays === 0
+                ? 'Delivery lead time pending confirmation.'
+                : 'Delivery: ' + item.DeliveryDays + ' days, as quoted.';
+            p.paragraph(delivery + ' Payment: ' + item.Payment + '. Warranty / guarantee: ' + item.Warranty + '.', false, 9.5);
         }
         p.page();
         p.heading('Terms & conditions');

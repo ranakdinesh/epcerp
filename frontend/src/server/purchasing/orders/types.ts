@@ -34,6 +34,7 @@ export type GroupScope = {
     group_name: string;
     quotation: string;
     finance_approved_date: string;
+    delivery_terms: string;
     items: {
         package_id: string;
         item_id: string;
@@ -83,6 +84,7 @@ export type Source = Facts & {
     blockers: string[];
 };
 export type Details = {
+    confirmed_delivery_days?: string;
     date: string;
     issuer_name: string;
     issuer_address: string;
