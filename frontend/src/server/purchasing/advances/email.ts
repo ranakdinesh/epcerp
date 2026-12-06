@@ -36,30 +36,35 @@ export async function deliverAdvanceEmail() {
         if (!claimed) return null;
         const id: string = claimed.notice_id;
         await db.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('auth.administration',0))");
-        const row = (await db.query(`SELECT n.recipient_id, u.email, a.package_id, a.project_id, a.data->>'amount' AS amount,
+        const row = (await db.query(`SELECT n.recipient_id, n.link, n.decision_action, u.email, a.package_id, a.project_id,
+                a.data->'payment'->>'disbursed_date' AS paid_date, a.data->'payment'->>'voucher_ref' AS voucher, a.data->>'amount' AS amount,
                 a.data->'details'->>'request_no' AS request, a.source_snapshot->>'number' AS po,
                 a.source_snapshot->>'currency' AS currency, p.project_number, p.name
             FROM communication_notices n
             JOIN auth.users u ON u.id=n.recipient_id AND u.is_active AND NOT u.must_change_password
             JOIN purchase_advances a ON a.id=n.decision_id AND a.project_id=n.project_id
-                AND a.is_active AND a.state='requested' AND a.version=n.source_version
+                AND a.is_active AND a.version=n.source_version
+                AND ((n.decision_action='submit' AND a.state='requested')
+                    OR (n.decision_action='disburse' AND a.state='disbursed' AND a.data->>'submitted_by_id'=n.recipient_id::text))
                 AND a.data->'details'->>'kind'='payment'
             JOIN projects p ON p.id=n.project_id AND p.is_active
             WHERE n.id=$1 AND n.notice_kind='purchase_advance'`, [id])).rows[0];
         if (!row?.email || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(row.email)) return { id, message: null };
         const user = await userCapabilities(db, row.recipient_id);
-        if (!user?.allows('communication.inbox.read')) return { id, message: null };
+        const payment = row.decision_action === 'disburse' ? { date: row.paid_date, voucher: row.voucher } : undefined;
+        if (!user || (!payment && !user.allows('communication.inbox.read'))) return { id, message: null };
         try {
-            if (!(await access(db, user, row.project_id, row.package_id)).review) return { id, message: null };
+            const scope = await access(db, user, row.project_id, row.package_id);
+            if (!(payment ? scope.read : scope.review)) return { id, message: null };
         } catch (error) {
             if (error instanceof AppError && [403, 404, 422].includes(error.status)) return { id, message: null };
             throw error;
         }
-        const link = new URL('/dashboard', origin);
-        link.search = new URLSearchParams({ screen: 'purchase-advances', project: row.project_id, package: row.package_id }).toString();
+        const link = new URL(row.link, origin);
+        if (link.origin !== origin || link.pathname !== '/dashboard') return { id, message: null };
         return { id, recipient: row.email as string, message: advanceEmail({
             request: row.request, project: row.project_number + ' · ' + row.name, po: row.po,
-            amount: row.amount, currency: row.currency, link: link.href,
+            amount: row.amount, currency: row.currency, link: link.href, payment,
         }) };
     });
     if (!job) return false;

@@ -64,6 +64,11 @@ if (q.action === 'submit') {
         await purchaseAdvanceNotice(db, event, reviewer, `Advance request ready for Finance review · ${saved.details.request_no}`, link);
     if (saved.details.kind === 'payment') await queueAdvanceEmails(db, event);
 }
+if (q.action === 'disburse') {
+    const link = `/dashboard?screen=purchase-fms&project=${p}&step=PUR-11&package=${record}`;
+    await purchaseAdvanceNotice(db, event, saved.submitted_by_id, `Advance payment recorded · ${saved.details.request_no}`, link);
+    await queueAdvanceEmails(db, event);
+}
 return workspaceBound(db, a, p, record); }); }
 export async function queue(token: string, offset = 0) { return transaction(async (db) => { const a = await context.actor(db, token); if (!a.allows('accounts.purchase_advances.view') || !a.allows('accounts.purchase_advances.read'))
     throw forbidden(); if (!Number.isInteger(offset) || offset < 0 || offset > 1000000)
