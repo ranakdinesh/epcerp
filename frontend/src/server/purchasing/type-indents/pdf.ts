@@ -18,12 +18,17 @@ export async function renderIndentDraft(model: DraftPrint) {
     const content = readIndentContent(model.terms);
     const cable = model.category === 'CAB';
     const logo = await readFile(asset(cable ? 'documents/assets/indent-cable-logo.jpg' : 'documents/assets/indent-logo.png'));
-    const [regular, bold] = await Promise.all([
+    const [regular, bold, italic, boldItalic] = await Promise.all([
         readFile(asset('documents/assets/LiberationSerif-Regular.ttf')),
         readFile(asset('documents/assets/LiberationSerif-Bold.ttf')),
+        readFile(asset('documents/assets/LiberationSerif-Italic.ttf')),
+        readFile(asset('documents/assets/LiberationSerif-BoldItalic.ttf')),
     ]);
     const doc = new PDFDocument({ size: 'A4', margin: 38, autoFirstPage: false, font: asset('documents/assets/LiberationSerif-Regular.ttf'), info: { Title: 'Purchase Indent' } });
-    doc.registerFont('indent-regular', regular).registerFont('indent-bold', bold);
+    doc.registerFont('indent-regular', regular)
+        .registerFont('indent-bold', bold)
+        .registerFont('indent-italic', italic)
+        .registerFont('indent-bold-italic', boldItalic);
     const chunks: Buffer[] = [];
     const result = new Promise<Buffer>((resolve, reject) => {
         doc.on('data', chunk => chunks.push(chunk));
@@ -93,7 +98,7 @@ export async function renderIndentDraft(model: DraftPrint) {
         const header = () => cells(['S. No.', 'Description', ...tail].map(text => [text]), 1, true);
         function richFont(run: IndentRun) {
             page.font(run.bold, 10);
-            if (run.italic) doc.font(run.bold ? 'Times-BoldItalic' : 'Times-Italic');
+            if (run.italic) doc.font(run.bold ? 'indent-bold-italic' : 'indent-italic');
         }
         function wrapRich(paragraphs: IndentRun[][]) {
             const maxWidth = page.width - 16;
@@ -147,7 +152,8 @@ export async function renderIndentDraft(model: DraftPrint) {
         }
         page.space(55);
         header();
-        richSection(indentFields[0][1], content.specifications, content.spacing?.specifications, header);
+        if (content.specifications.some(p => p.some(run => run.text.trim())))
+            richSection(indentFields[0][1], content.specifications, content.spacing?.specifications, header);
         const tableRows = model.items.map((item, index) => ({ ...item, number: String(index + 1) }));
         for (const item of tableRows) {
             const description = item.description;

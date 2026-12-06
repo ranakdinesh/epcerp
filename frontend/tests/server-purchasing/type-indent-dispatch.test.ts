@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import test from 'node:test';
+import { handleBudget } from '../../src/server/projects/budgets/http';
+import { readIndentContent } from '../../src/lib/indent-content';
+import { purchaseIndentReadPermissions } from '../../src/lib/purchase-indent-settings';
 import { initializeAuth } from '../../src/server/auth/bootstrap';
 import { login } from '../../src/server/auth/sessions';
-import { pool } from '../../src/server/db';
+import { pool, transaction } from '../../src/server/db';
+import { currentReleasedFact } from '../../src/server/purchasing/sourcing/reader';
 import { handleMaster } from '../../src/server/master/http';
 import { save, change } from '../../src/server/purchasing/bo/service';
 import { calculate } from '../../src/server/purchasing/quotations/calculation';
@@ -14,7 +18,7 @@ import { indiaDate } from '../../src/server/personal-tasks/validation';
 import { project as createProject } from '../server-inbox/fixtures';
 import { definition } from '../server-master/catalogue-fixtures';
 
-test('category indent dispatch unlocks quotation pricing only after the last vendor dispatch', {
+test('vendor dispatch gates pricing and a sole Superadmin can submit and approve the resulting shortlist', {
     skip: !process.env.EPCERP_DATABASE_URL,
 }, async () => {
     assert.match(new URL(process.env.EPCERP_DATABASE_URL!).pathname, /^\/epcerp_auth_qa_purchase_/);
@@ -58,20 +62,43 @@ test('category indent dispatch unlocks quotation pricing only after the last ven
         const vendorIds = [randomUUID(), randomUUID(), randomUUID()];
         for (const [index, id] of vendorIds.entries()) {
             const code = prefix + 'V' + index;
-            await sql.query("INSERT INTO suppliers(id,code,name,data,is_active) VALUES($1,$2,$2,'{}',true)", [id, code]);
+            await sql.query("INSERT INTO suppliers(id,code,name,data,is_active) VALUES($1,$2,$2,$3,true)", [
+                id, code, { registration_reference: 'QA registration', contact: 'QA contact', location: 'QA location' },
+            ]);
         }
         const base = '/projects/' + project;
         const indent = base + '/purchase-indents/by-type';
         const dispatch = indent + '/dispatch';
         const quotes = base + '/purchase-bo/' + bo + '/group-quotations';
+        const settingsPath = '/purchase-fms/indent-settings';
+        const patchSettings = (terms: string, version: number, authorization = headers.Authorization) => handlePurchasing(new Request(root + settingsPath, {
+            method: 'PATCH', headers: { ...headers, Authorization: authorization }, body: JSON.stringify({ terms, version }),
+        }));
+        const settings = await json(handlePurchasing, settingsPath);
+        const updatedSettings = await patchSettings('First common clause\r\n\r\nSecond common clause', settings.version);
+        assert.equal(updatedSettings.status, 200);
+        assert.equal((await updatedSettings.json()).terms, 'First common clause\n\nSecond common clause');
+        assert.equal((await patchSettings('Stale changes', settings.version)).status, 409);
+        const reader = randomUUID(), role = randomUUID(), readerName = 'qa' + reader.replaceAll('-', '').slice(0, 16);
+        await sql.query(`INSERT INTO auth.users(id,username,email,password_hash,is_active,is_superuser)
+            SELECT $1,$2,$3,password_hash,true,false FROM auth.users WHERE id=$4`, [reader, readerName, readerName + '@fixture.invalid', actor]);
+        await sql.query("INSERT INTO auth.roles(id,name,description,is_active) VALUES($1,$2,'Purchase Indent reader fixture',true)", [role, readerName]);
+        await sql.query('INSERT INTO auth.user_roles(user_id,role_id) VALUES($1,$2)', [reader, role]);
+        await sql.query(`INSERT INTO auth.role_permissions(role_id,permission_id)
+            SELECT $1,id FROM auth.permissions WHERE code=ANY($2::text[])`, [role, purchaseIndentReadPermissions]);
+        const readerAuthorization = 'Bearer ' + (await login(readerName, process.env.VTPL_BOOTSTRAP_SUPERADMIN_PASSWORD!)).access_token;
+        const readOnly = await handlePurchasing(new Request(root + settingsPath, { headers: { Authorization: readerAuthorization } }));
+        assert.equal(readOnly.status, 200);
+        assert.equal((await readOnly.json()).can_write, false);
+        assert.equal((await patchSettings('Restricted edit', settings.version + 1, readerAuthorization)).status, 403);
+        await sql.query('UPDATE auth.users SET is_active=false WHERE id=$1', [reader]);
         await json(handlePurchasing, base + '/purchase-indents/project-vendors', {
             version: 0, itemSets: [{ category: category.code, itemIds: [line], vendorIds }],
         });
-        const content = {
-            specifications: [[{ text: 'Fixture specifications', bold: true, underline: true }]],
-            notes: [[{ text: 'Fixture important note', italic: true }]],
-            conditions: [[{ text: 'Fixture conditions' }]],
-        };
+        const preview = await json(handlePurchasing, indent + '?defaults=1');
+        const content = readIndentContent(undefined, preview.default_terms);
+        assert.deepEqual(content.conditions, [[{ text: 'First common clause' }], [], [{ text: 'Second common clause' }]]);
+        content.conditions[0] = [{ text: 'Edited on this indent', bold: true }];
         const legacyGroup = randomUUID(), boPath = base + '/purchase-bo/' + bo;
         const legacy = await json(handlePurchasing, boPath + '/indent-groups', {
             action: 'create', version: 0, bo_version: completed.version, reason: 'Fixture legacy group',
@@ -99,6 +126,9 @@ test('category indent dispatch unlocks quotation pricing only after the last ven
         assert.equal(list.dispatches.length, 3);
         assert.equal(list.dispatch_complete, false);
         const [first] = list.dispatches;
+        assert.equal((await patchSettings('Terms for future indents', settings.version + 1)).status, 200);
+        const snapshot = await sql.query("SELECT data->'type_indent'->>'content' AS content FROM purchase_indent_documents WHERE id=$1", [first.id]);
+        assert.deepEqual(readIndentContent(snapshot.rows[0].content), content);
         const pdf = await request(handlePurchasing, indent + '/pdf?document=' + first.id);
         assert.equal(pdf.status, 200);
         const bytes = Buffer.from(await pdf.arrayBuffer());
@@ -110,7 +140,7 @@ test('category indent dispatch unlocks quotation pricing only after the last ven
             no_document_reason: 'Fixture prices provided manually', received_date: today, valid_until: today,
             currency: 'INR', freight: '0', other_charges: '0', delivery_days: 14,
             delivery_terms: 'Ex works', payment_terms: 'Fixture terms',
-            lines: [{ line_id: line, unit_price: '12', discount_pct: '0', tax_pct: '0', compliant: true, warranty_months: 12 }],
+            lines: [{ line_id: line, unit_price: '12', discount_pct: '0', tax_pct: '12.5', compliant: true, warranty_months: 12 }],
         } };
         await json(handlePurchasing, quotes, quotation, 422);
         for (const [index, row] of list.dispatches.entries()) {
@@ -120,7 +150,17 @@ test('category indent dispatch unlocks quotation pricing only after the last ven
             assert.equal(result.dispatch_complete, index === 2);
         }
         assert.equal((await json(handlePurchasing, quotes)).dispatch_complete, true);
-        assert.equal((await json(handlePurchasing, quotes, quotation)).record.quotes[0].lines[0].unit_price, '12.00');
+        const savedQuote = (await json(handlePurchasing, quotes, quotation)).record.quotes[0];
+        assert.equal(savedQuote.lines[0].unit_price, '12.00');
+        assert.equal(savedQuote.lines[0].tax_pct, '12.50');
+        assert.equal(savedQuote.calculation.total, '33.75');
+        for (const tax_pct of ['', undefined]) {
+            const noTax = normalizeMoney(input({ ...quotation, quote: {
+                ...quotation.quote, lines: [{ ...quotation.quote.lines[0], tax_pct }],
+            } }).quote);
+            assert.equal(noTax.lines[0].tax_pct, '0.00');
+            assert.equal(calculate(noTax, { ...older, id: first.id, data: { ...older.data, sent_date: today } }, today).total, '30.00');
+        }
         const lumpSum = { ...quotation.quote, amount_mode: 'total_only', total_amount: '25.00',
             lines: [{ ...quotation.quote.lines[0], unit_price: null }] };
         await json(handlePurchasing, quotes, { ...quotation, version: 1, quote: {
@@ -157,10 +197,7 @@ test('category indent dispatch unlocks quotation pricing only after the last ven
         });
         assert.equal(corrected.ready_to_freeze, true);
         await json(handlePurchasing, quotes + '/freeze', { version: quoteVersion });
-        const reviewer = randomUUID();
-        await sql.query(`INSERT INTO auth.users(id,username,email,password_hash,is_active,is_superuser)
-            SELECT $1,$2,$3,password_hash,true,true FROM auth.users WHERE id=$4`,
-        [reviewer, 'qa' + reviewer.replaceAll('-', ''), reviewer + '@fixture.invalid', actor]);
+        assert.equal((await sql.query('SELECT count(*) FROM auth.users WHERE is_active')).rows[0].count, '1');
         const approval = await json(handlePurchasing, boPath + '/quotation-approvals/submit', {
             version: 0, reason: 'Fixture Finance handoff',
             proposals: [{ quote_key: first.id + ':2', best_price: true, preferred: true,
@@ -169,8 +206,85 @@ test('category indent dispatch unlocks quotation pricing only after the last ven
         assert.equal(approval.attempts[0].effective_state, 'pending_accounts');
         assert.equal(approval.attempts[0].lines[0].months, 12);
         assert.equal(approval.attempts[0].lines[0].quoted, '25.00');
-        const notices = await sql.query("SELECT title FROM communication_notices WHERE recipient_id=$1 AND project_id=$2 AND notice_kind='quotation'", [reviewer, project]);
+        const notices = await sql.query("SELECT title FROM communication_notices WHERE recipient_id=$1 AND project_id=$2 AND notice_kind='quotation'", [actor, project]);
         assert.match(notices.rows[0]?.title, /Quotation shortlist submitted/);
+        assert.equal(approval.attempts[0].submitted_by_id, actor);
+        const queued = await json(handlePurchasing, '/quotation-approvals');
+        assert.ok(queued.rows.some((row: { attempt_id: string }) => row.attempt_id === approval.attempts[0].id));
+
+        const reviewPath = boPath + '/quotation-approvals/review';
+        const decision = {
+            version: approval.version, attempt_id: approval.attempts[0].id,
+            selected_quote_key: first.id + ':2', reason: 'Fixture Finance approval',
+            decisions: [{ line_id: line, decision: 'accept', comment: '' }],
+        };
+        await json(handlePurchasing, reviewPath, decision, 422);
+        await sql.query("UPDATE projects SET contract_value=1000 WHERE id=$1", [project]);
+        await sql.query(
+            'INSERT INTO organisation_director_designation(id,user_id,version) VALUES($1,$2,1)',
+            [randomUUID(), actor],
+        );
+        const head = randomUUID(), budgetPath = base + '/budget';
+        const budget = await json(handleBudget, budgetPath, {
+            action: 'save', version: 0, reason: 'Fixture budget',
+            data: {
+                total: '100', currency: 'INR', owner_id: actor, notes: '',
+                heads: [{ id: head, parent_id: null, name: 'Purchase', kind: 'purchase', amount: '100', owner_id: actor, is_active: true }],
+                allocations: [{ id: randomUUID(), bo_id: bo, line_id: line, head_id: head, amount: '100', owner_id: actor, is_active: true }],
+            },
+        });
+        await json(handleBudget, budgetPath, { action: 'approve', version: budget.record.version, reason: 'Fixture budget approval' });
+        const reviewed = await json(handlePurchasing, reviewPath, decision);
+        assert.equal(reviewed.attempts[0].effective_state, 'approved');
+        assert.equal(reviewed.attempts[0].reviewed_by_id, actor);
+        const decisionId = reviewed.attempts[0].decision_id;
+        assert.deepEqual((await sql.query(
+            'SELECT submitted_by_id, created_by_id FROM finance_quotation_decisions WHERE id=$1', [decisionId],
+        )).rows, [{ submitted_by_id: actor, created_by_id: actor }]);
+        assert.equal((await sql.query(
+            'SELECT count(*) FROM communication_notices WHERE decision_id=$1 AND recipient_id=$2 AND notice_kind=$3',
+            [decisionId, actor, 'director'],
+        )).rows[0].count, '1');
+
+        const nonAdmin = randomUUID();
+        await sql.query(`INSERT INTO auth.users(id,username,email,password_hash,is_active,is_superuser)
+            SELECT $1,$2,$3,password_hash,true,false FROM auth.users WHERE id=$4`,
+            [nonAdmin, 'qa' + nonAdmin.replaceAll('-', ''), nonAdmin + '@fixture.invalid', actor]);
+        await assert.rejects(sql.query(`
+            INSERT INTO finance_quotation_decisions (
+                id,project_id,bo_id,attempt_id,source_version,submitted_by_id,outcome,amount,currency,
+                source_fingerprint,reason,is_active,created_at,updated_at,created_by_id,updated_by_id
+            )
+            SELECT $1,project_id,bo_id,$2,source_version,$3,outcome,amount,currency,
+                   source_fingerprint,reason,is_active,created_at,updated_at,$3,$3
+            FROM finance_quotation_decisions WHERE id=$4
+        `, [randomUUID(), randomUUID(), nonAdmin, decisionId]), {
+            code: '23514', message: 'Only the authenticated Superadmin can review their own quotation',
+        });
+
+        await sql.query('INSERT INTO auth.user_roles(user_id,role_id) VALUES($1,$2)', [nonAdmin, role]);
+        await sql.query(
+            'INSERT INTO auth.role_permissions(role_id,permission_id) SELECT $1,id FROM auth.permissions WHERE code=$2',
+            [role, 'projects.purchase_workflow.resolve'],
+        );
+        const handoff = await json(handlePurchasing, base + '/purchase-awards', {
+            attempt_id: reviewed.attempts[0].id, doer_id: actor, resolver_id: nonAdmin,
+            planned_date: today, reason: 'Fixture award from existing Finance approval',
+        });
+        assert.equal(handoff.Packages.length, 1);
+        const packageId = handoff.Packages[0].id;
+        const sourcingPath = base + '/purchase-workflow/' + packageId + '/sourcing';
+        const sourcing = await json(handlePurchasing, sourcingPath);
+        assert.equal(sourcing.case.proposed_by_id, actor);
+        assert.equal(sourcing.case.approved_by_id, actor);
+        const loi = await json(handlePurchasing, sourcingPath, {
+            version: sourcing.case.version, action: 'release', sent_date: today, channel: 'manual',
+            dispatch_reference: 'Fixture LOI', reason: 'Fixture record of LOI dispatch',
+        });
+        assert.equal(loi.case.state, 'released');
+        const released = await transaction(db => currentReleasedFact(db, project, packageId));
+        assert.match(released!.loi_reference, /^LOI-/);
+
 
     } finally {
         await sql.end();
