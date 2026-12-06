@@ -285,7 +285,35 @@ test('vendor dispatch gates pricing and a sole Superadmin can submit and approve
             },
         });
         await json(handleBudget, budgetPath, { action: 'approve', version: budget.record.version, reason: 'Fixture budget approval' });
+        const purchaseManager = randomUUID(), purchaseRole = randomUUID();
+        await sql.query(`INSERT INTO auth.users(id,username,email,password_hash,is_active,is_superuser)
+            SELECT $1,$2,$3,password_hash,true,false FROM auth.users WHERE id=$4`,
+        [purchaseManager, 'qa' + purchaseManager.replaceAll('-', ''), purchaseManager + '@fixture.invalid', actor]);
+        await sql.query("INSERT INTO auth.roles(id,name,description,is_active) VALUES($1,$2,'Purchasing notice fixture',true)",
+            [purchaseRole, 'Purchase QA ' + purchaseRole]);
+        await sql.query('INSERT INTO auth.user_roles(user_id,role_id) VALUES($1,$2)', [purchaseManager, purchaseRole]);
+        await sql.query(`INSERT INTO auth.role_permissions(role_id,permission_id)
+            SELECT $1,id FROM auth.permissions WHERE code = ANY($2::text[])`,
+        [purchaseRole, ['communication.inbox.read', 'projects.purchase_workflow.view', 'projects.purchase_workflow.read',
+            'projects.group_comparisons.view', 'projects.group_comparisons.read']]);
+        await sql.query(`INSERT INTO purchase_fms_workspaces(project_id,purchase_manager_id,created_by_id,updated_by_id)
+            VALUES($1,$2,$3,$3) ON CONFLICT(project_id) DO UPDATE SET purchase_manager_id=EXCLUDED.purchase_manager_id,version=purchase_fms_workspaces.version+1`,
+        [project, purchaseManager, actor]);
         const reviewed = await json(handlePurchasing, reviewPath, decision);
+        const purchaseNotices = (await sql.query(`SELECT recipient_id,title,link FROM communication_notices
+            WHERE project_id=$1 AND notice_kind='quotation' AND decision_action='accounts_decision'`, [project])).rows;
+        assert.deepEqual(new Set(purchaseNotices.map(notice => notice.recipient_id)), new Set([actor,purchaseManager]));
+        assert.equal(purchaseNotices.length, 2);
+        assert.ok(purchaseNotices.every(notice => notice.title.startsWith('Finance approved quotation') &&
+            notice.link.includes('step=PUR-04') && notice.link.includes('bo=' + bo)));
+        const tasks = (await sql.query('SELECT kind,state FROM purchase_quotation_work_tasks WHERE attempt_id=$1',
+            [reviewed.attempts[0].id])).rows;
+        assert.ok(tasks.some(task => task.kind === 'finance'));
+        assert.ok(tasks.some(task => task.kind === 'executive'));
+        assert.ok(tasks.every(task => task.state === 'completed'));
+        const completedQueue = await json(handlePurchasing, '/quotation-approvals');
+        assert.equal(completedQueue.rows.find((row: { attempt_id: string }) => row.attempt_id === reviewed.attempts[0].id)?.state, 'approved');
+
         assert.equal(reviewed.attempts[0].effective_state, 'approved');
         assert.equal(reviewed.attempts[0].reviewed_by_id, actor);
         const decisionId = reviewed.attempts[0].decision_id;
