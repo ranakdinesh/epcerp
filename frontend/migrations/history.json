@@ -28,5 +28,8 @@
   },
   "000128_purchase_advance_emails.up.sql": {
     "sha256": "e2e0434546530b27b26d6b3a60bf9e731b7473d1683b0820deb4b764b4f44aab"
+  },
+  "000129_purchase_advance_payment_confirmation.up.sql": {
+    "sha256": "69e49485a57d6b9976b9c7ed8284f065a0501ef6961b6f25e6eead0cb3f60d46"
   }
 }

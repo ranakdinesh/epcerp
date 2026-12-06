@@ -91,7 +91,7 @@ export async function procurementManagerProjectNotice(db: DB, eventId: string, p
 
 export async function purchaseAdvanceNotice(db: DB, event: string, recipient: string, title: string, link: string) {
     const e = await source(db, event);
-    if (e.source_module !== 'purchase_advances' || e.entity_type !== 'purchase_advance' || e.action !== 'submit')
-        throw new AppError(409, 'Advance notice requires its saved submitted request');
+    if (e.source_module !== 'purchase_advances' || e.entity_type !== 'purchase_advance' || !['submit', 'disburse'].includes(e.action))
+        throw new AppError(409, 'Advance notice requires its saved submission or disbursement');
     await deliver(db, e, recipient, 'purchase_advance', null, [...title].slice(0, 300).join(''), link);
 }

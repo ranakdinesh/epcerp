@@ -535,6 +535,51 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         advance = await stageEvidence(advancePath, disbursement, png, 'payment.png', 'image/png', finance);
         assert.equal(advance.record.state, 'disbursed');
         assert.equal(advance.record.payment_evidence.name, 'payment.png');
+        const paidNotice = await sql.query(`SELECT n.id, n.recipient_id, n.link, e.state
+            FROM communication_notices n JOIN purchase_advance_emails e ON e.notice_id=n.id
+            WHERE n.project_id=$1 AND n.decision_id=$2 AND n.decision_action='disburse'`, [project, advance.record.id]);
+        assert.equal(paidNotice.rowCount, 1);
+        const paid = paidNotice.rows[0];
+        assert.equal(paid.recipient_id, buyerID);
+        assert.equal(paid.link, `/dashboard?screen=purchase-fms&project=${project}&step=PUR-11&package=${packageID}`);
+        assert.equal(paid.state, 'pending');
+        assert.equal((await readInbox('/' + paid.id, finance)).status, 404);
+        const buyerNotice = await readInbox('/' + paid.id, buyer);
+        assert.equal(buyerNotice.status, 200);
+        assert.match((await buyerNotice.json()).notice.title, /Advance payment recorded/);
+        await assert.rejects(purchase(advancePath, disbursement, finance), { status: 409 });
+        try {
+            Object.assign(process.env, {
+                EPCERP_EMAIL_DELIVERY_ENABLED: 'true', EPCERP_BREVO_API_KEY: 'fixture-only',
+                EPCERP_EMAIL_SENDER_EMAIL: 'sender@fixture.invalid', EPCERP_PUBLIC_URL: 'http://127.0.0.1:9092',
+                EPCERP_ENVIRONMENT: 'test',
+            });
+            globalThis.fetch = async (target, init) => {
+                assert.equal(String(target), 'https://api.brevo.com/v3/smtp/email');
+                messages.push(JSON.parse(String(init?.body)));
+                return Response.json({ messageId: '<synthetic-paid@fixture.invalid>' }, { status: 201 });
+            };
+            assert.equal(await deliverAdvanceEmail(), true);
+            assert.equal(await deliverAdvanceEmail(), false);
+            assert.equal(messages.length, 3);
+            const confirmation = messages[2];
+            assert.equal(confirmation.headers.idempotencyKey, paid.id);
+            assert.equal(confirmation.to[0].email, (await sql.query('SELECT email FROM auth.users WHERE id=$1', [buyerID])).rows[0].email);
+            assert.match(confirmation.subject, /^Advance payment recorded/);
+            assert.match(confirmation.textContent, /Paid amount: INR 2\.36/);
+            assert.match(confirmation.textContent, /Voucher reference: QA voucher/);
+            assert.match(confirmation.textContent, /Payment date:/);
+            assert.ok(confirmation.textContent.includes('http://127.0.0.1:9092' + paid.link));
+            assert.match(confirmation.htmlContent, /View payment record/);
+            assert.equal((await sql.query('SELECT state FROM purchase_advance_emails WHERE notice_id=$1', [paid.id])).rows[0].state, 'accepted');
+        } finally {
+            globalThis.fetch = originalFetch;
+            flags.forEach((key, index) => {
+                if (oldFlags[index] === undefined) delete process.env[key];
+                else process.env[key] = oldFlags[index];
+            });
+        }
+
 
         const scheduled = { ...inspection, status: 'scheduled', call_date: date, call_notice_ref: 'QA vendor call',
             scheduled_date: date, client_confirmed_date: date, client_confirmation_reference: 'QA client notice',
