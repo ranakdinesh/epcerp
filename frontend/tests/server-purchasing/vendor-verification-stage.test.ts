@@ -12,6 +12,7 @@ import { handleMaster } from '../../src/server/master/http';
 import { seal } from '../../src/server/master/documents/files';
 import { status, review } from '../../src/server/master/verification/service';
 import { execute as saveBudget } from '../../src/server/projects/budgets/service';
+import { deliverAdvanceEmail, queueAdvanceEmails } from '../../src/server/purchasing/advances/email';
 import { handleInbox } from '../../src/server/inbox/http';
 import { handlePurchasing } from '../../src/server/purchasing/http';
 import { catalogue, permitted } from '../../src/server/purchasing/core/catalogue';
@@ -437,7 +438,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         } });
         advance = await purchase(advancePath, { version: advance.record.version, action: 'submit' });
         assert.equal(advance.record.state, 'requested');
-        const notice = await sql.query(`SELECT id, version FROM communication_notices
+        const notice = await sql.query(`SELECT id, version, source_event_id FROM communication_notices
             WHERE project_id=$1 AND recipient_id=$2 AND notice_kind='purchase_advance'`, [project, financeID]);
         assert.equal(notice.rowCount, 1);
         const readInbox = (path: string, token = finance, version?: number) => handleInbox(new Request('http://fixture.invalid/api/v1/inbox' + path, {
@@ -461,6 +462,58 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         assert.equal((await readInbox('/' + card.id + '/read', finance, card.version)).status, 200);
         assert.deepEqual(await unread(), { total: unreadBefore - 1 });
         assert.equal((await readInbox('/' + card.id + '/read', finance, card.version)).status, 409);
+        const emailState = async () => (await sql.query(
+            'SELECT state,attempts,provider_message_id FROM purchase_advance_emails WHERE notice_id=$1', [card.id])).rows[0];
+        await transaction(db => queueAdvanceEmails(db, notice.rows[0].source_event_id));
+        const flags = ['EPCERP_EMAIL_DELIVERY_ENABLED', 'EPCERP_BREVO_API_KEY', 'EPCERP_EMAIL_SENDER_EMAIL',
+            'EPCERP_PUBLIC_URL', 'EPCERP_ENVIRONMENT'];
+        const oldFlags = flags.map(key => process.env[key]);
+        const originalFetch = globalThis.fetch;
+        const messages: {
+            headers: { idempotencyKey: string }; to: { email: string }[];
+            subject: string; textContent: string; htmlContent: string;
+        }[] = [];
+        try {
+            globalThis.fetch = async (target, init) => {
+                assert.equal(String(target), 'https://api.brevo.com/v3/smtp/email');
+                const payload = JSON.parse(String(init?.body));
+                messages.push(payload);
+                return messages.length === 1 ? Response.json({}, { status: 503 }) :
+                    Response.json({ messageId: '<synthetic-advance@fixture.invalid>' }, { status: 201 });
+            };
+            process.env.EPCERP_EMAIL_DELIVERY_ENABLED = 'false';
+            assert.equal(await deliverAdvanceEmail(), false);
+            assert.deepEqual(await emailState(), { state: 'pending', attempts: 0, provider_message_id: null });
+            assert.equal(messages.length, 0);
+            Object.assign(process.env, {
+                EPCERP_EMAIL_DELIVERY_ENABLED: 'true', EPCERP_BREVO_API_KEY: 'fixture-only',
+                EPCERP_EMAIL_SENDER_EMAIL: 'sender@fixture.invalid', EPCERP_PUBLIC_URL: 'http://127.0.0.1:9092',
+                EPCERP_ENVIRONMENT: 'test',
+            });
+            assert.equal(await deliverAdvanceEmail(), true);
+            assert.equal((await emailState()).state, 'pending');
+            assert.equal(await deliverAdvanceEmail(), false);
+            await sql.query('UPDATE purchase_advance_emails SET next_attempt_at=clock_timestamp() WHERE notice_id=$1', [card.id]);
+            const workers = await Promise.all([deliverAdvanceEmail(), deliverAdvanceEmail()]);
+            assert.deepEqual(workers.sort(), [false, true]);
+            assert.equal(messages.length, 2);
+            assert.deepEqual(messages[0], messages[1]);
+            assert.equal(messages[1].headers.idempotencyKey, card.id);
+            assert.deepEqual(messages[1].to, [{ email: financeName + '@fixture.invalid' }]);
+            assert.match(messages[1].subject, /Advance payment request · PO/);
+            assert.match(messages[1].textContent, /Requested amount: INR 2\.36/);
+            assert.match(messages[1].htmlContent, /Review advance request/);
+            assert.ok(messages[1].textContent.includes('http://127.0.0.1:9092' + card.link));
+            assert.ok(!messages[1].textContent.includes('QA supplier account'));
+            assert.deepEqual(await emailState(), { state: 'accepted', attempts: 2, provider_message_id: '<synthetic-advance@fixture.invalid>' });
+        } finally {
+            globalThis.fetch = originalFetch;
+            flags.forEach((key, index) => {
+                if (oldFlags[index] === undefined) delete process.env[key];
+                else process.env[key] = oldFlags[index];
+            });
+        }
+
         advance = await purchase(advancePath, { version: advance.record.version, action: 'approve' }, finance);
         assert.equal(advance.record.state, 'approved');
         const disbursement = { version: advance.record.version, action: 'disburse', reason,

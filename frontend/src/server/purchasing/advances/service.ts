@@ -14,6 +14,7 @@ import { id } from '../sourcing/values';
 import { can, accessGuard, missing, stale, apply, financeReady, validate, forbidden } from './policy';
 import type { Command, Details, Payment } from './types';
 import { decide } from './finance';
+import { queueAdvanceEmails } from './email';
 import * as context from './context';
 import * as repo from './repository';
 export function input(raw: Record<string, unknown>): Command { const r = object(raw, ['version', 'action', 'reason', 'details', 'payment']), c: Command = { version: version(r.version ?? 0), action: string(r.action, 'action', ''), reason: string(r.reason, 'reason', ''), details: null, payment: null }; if (r.details != null) {
@@ -61,6 +62,7 @@ if (q.action === 'submit') {
     const link = `/dashboard?screen=purchase-advances&project=${p}&package=${record}`;
     for (const reviewer of reviewers)
         await purchaseAdvanceNotice(db, event, reviewer, `Advance request ready for Finance review · ${saved.details.request_no}`, link);
+    if (saved.details.kind === 'payment') await queueAdvanceEmails(db, event);
 }
 return workspaceBound(db, a, p, record); }); }
 export async function queue(token: string, offset = 0) { return transaction(async (db) => { const a = await context.actor(db, token); if (!a.allows('accounts.purchase_advances.view') || !a.allows('accounts.purchase_advances.read'))

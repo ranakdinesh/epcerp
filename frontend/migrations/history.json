@@ -25,5 +25,8 @@
   },
   "000127_lump_sum_purchase_budget.up.sql": {
     "sha256": "89a3f2e4e084d74eb0e67d9af61f5308249dcc7c1cb85fc140fdd59c062481be"
+  },
+  "000128_purchase_advance_emails.up.sql": {
+    "sha256": "e2e0434546530b27b26d6b3a60bf9e731b7473d1683b0820deb4b764b4f44aab"
   }
 }
