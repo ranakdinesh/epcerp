@@ -39,7 +39,10 @@ catch (e) {
     }
     throw e;
 } if (actual.project_id !== p || actual.package_id !== id)
-    invalid('source', 'GRN belongs to another project/package'); const po = await released(db, p, id); if (po.id !== actual.source_snapshot.order_id || po.version !== actual.source_snapshot.order_version) {
+    invalid('source', 'Engineer confirmation belongs to another project/package');
+const order = (await db.query('SELECT package_id FROM purchase_orders WHERE id=$1 AND project_id=$2',
+    [actual.source_snapshot.order_id, p])).rows[0];
+const po = order ? await released(db, p, order.package_id) : null; if (!po || po.id !== actual.source_snapshot.order_id || po.version !== actual.source_snapshot.order_version) {
     out.available = false;
     out.blockers.push('Current released PO is required');
     return out;

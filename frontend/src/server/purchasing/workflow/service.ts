@@ -12,9 +12,9 @@ import { guard, forbidden, missing, stale, duplicate, workGuard, text, assign as
 import { definitions } from './catalogue';
 const assigned = (s: Package['steps'][number], actor: string) => [s.doer_id, s.resolver_id, s.blocked_resolver_id].includes(actor);
 export async function workspaceBound(db: DB, a: Actor, p: string, id: string) { const caps = await context.actions(db, a, p), r = await repo.get(db, p, id); if (!r?.is_active)
-    throw missing(); const taskOnly = !caps.read; if (taskOnly && (!r.steps.some(s => assigned(s, a.id)) || !caps.execute && !caps.resolve))
-    throw forbidden(); const source = await context.source(db, p, r.indent_id, r.demand_id), record = structuredClone(r); if (taskOnly)
-    record.steps = record.steps.filter(s => assigned(s, a.id)); const actions: Record<number, string[]> = {}; for (const s of record.steps)
+    throw missing(); const taskOnly = !caps.read; if (taskOnly && (!r.steps.some(s => s.number !== 18 && assigned(s, a.id)) || !caps.execute && !caps.resolve))
+    throw forbidden(); const source = await context.source(db, p, r.indent_id, r.demand_id), record = structuredClone(r);
+    record.steps = record.steps.filter(s => s.number !== 18 && (!taskOnly || assigned(s, a.id))); const actions: Record<number, string[]> = {}; for (const s of record.steps)
     actions[s.number] = ['save', 'start', 'block', 'resolve'].filter(action => { try {
         workGuard(a.id, caps, s, action);
         guard(source);

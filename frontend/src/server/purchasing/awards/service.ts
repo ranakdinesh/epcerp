@@ -80,7 +80,7 @@ export async function execute(token: string, p: string, raw: Record<string, unkn
         if (!c.lump_sum && c.lines.some(line => line.approval.quoted === ''))
             invalid('price', missingAwardPricing);
         await requireRecordedSelfApproval(db, p, c.bo_id, approval);
-        const plan = Array.from({ length: 18 }, (_, i) => ({ number: i + 3, team: 'Procurement / project team', doer_id: doer, resolver_id: resolver, planned_date: planned })), at = now(), options = await members(db);
+        const plan = Array.from({ length: 18 }, (_, i) => i + 3).filter(number => number !== 18).map(number => ({ number, team: 'Procurement / project team', doer_id: doer, resolver_id: resolver, planned_date: planned })), at = now(), options = await members(db);
         assign({ steps: definitions() } as workPackage, plan, options, a.id, at);
         const all = await indents.list(db, p), indentID = randomUUID(), input = { currency: approval.currency, doer_id: doer, resolver_id: resolver, documents: 'Approved quotation ' + approval.reference + ' / ' + approval.quote_key, lines: [] as Line[] }, released: Release[] = [], versions: Record<string, number> = {};
         for (const l of c.lines) {

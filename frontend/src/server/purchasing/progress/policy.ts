@@ -2,7 +2,7 @@ import { invalid, isoDate } from '../core/validation';
 import { quantity as decimal } from '../core/decimal';
 import { indiaDate } from '../../personal-tasks/validation';
 import type { Source, BO, Stage, Summary, Line, Package } from './types';
-export const weights = [25, 25, 30, 10, 20, 25, 15, 50, 20, 10, 20, 240, 20, 10, 10, 10, 50, 10, 5, 5];
+export const weights = [25, 25, 30, 10, 20, 25, 15, 50, 20, 10, 20, 240, 20, 10, 10, 10, 60, 0, 5, 5];
 export const titles = ['BO item list', 'Purchase indent', 'Receive vendor quotations', 'Price comparison', 'Vendor onboarding & LOI', 'Technical documents', 'Submit to project team', 'Client technical approval', 'Purchase order release', 'Vendor PO acceptance', 'Advance payment request', 'Material inspection', 'Inspection report / release', 'Supporting Documents for Dispatch Clearance', 'Client dispatch clearance', 'Material dispatch', 'Receipt at site', 'GRN / warranty', 'Project engineer confirmation', 'Accounts acceptance'];
 export const done = (state: string) => ['completed', 'not_applicable'].includes(state);
 export const percent = (units: number) => Math.floor((units * 10000 + 305) / 610) / 100;
@@ -34,7 +34,7 @@ catch {
     return [];
 } for (const [id, n] of expected)
     if (actual.get(id) !== n)
-        return []; return Array.from({ length: 18 }, (_, i) => i + 5).filter(stage => packages.every(p => done(p.evidence.find(f => f.number === stage)?.state ?? ''))); }
+        return []; return Array.from({ length: 18 }, (_, i) => i + 5).filter(stage => stage !== 18 && packages.every(p => done(p.evidence.find(f => f.number === stage)?.state ?? ''))); }
 export function buildBO(bo: BO, s: Source, today: string): Summary {
     const out: Summary = { bo_id: bo.id, name: bo.name, progress_percent: 0, signal: 'on_track', completion_date: '', issues: [], scope_covered: false, steps: [] }, demands = new Map<string, bigint | null>(), lineIDs = new Set<string>();
     let coverage = bo.lines.length > 0;
@@ -84,6 +84,7 @@ export function buildBO(bo: BO, s: Source, today: string): Summary {
         invalid('grouped', 'Current grouped evidence may supply only stages 2–4');
     let earned = 0, complete = true;
     for (let number = 1; number <= 20; number++) {
+        if (number === 18) continue;
         const stage: Stage = { number, title: titles[number - 1], weight: weights[number - 1] / 10, contribution_percent: percent(weights[number - 1]), state: 'not_started', details: [], due_date: '', signal: '', missing_dates: !coverage, days_overdue: 0, blockers: [] };
         if (number === 1)
             stage.state = bo.state === 'completed' && bo.lines.length ? 'completed' : 'in_progress';
@@ -137,7 +138,7 @@ export function buildBO(bo: BO, s: Source, today: string): Summary {
         out.steps.push(stage);
     }
     out.progress_percent = percent(earned);
-    if (!out.completion_date || out.steps[19].missing_dates)
+    if (!out.completion_date || out.steps.at(-1)?.missing_dates)
         out.issues.push('Purchase completion date not fully planned (Step 20)');
     if (!s.project_start || !s.project_end)
         out.issues.push('Project start/end dates missing');
@@ -178,13 +179,14 @@ export function registerCompletion(records: RegisterState[]) { const out = { pen
         units += weights[n - 1];
         out.completed.push(n);
     } for (let n = 5; n <= 20; n++)
-    if (records.every(r => r.later_completed.includes(n))) {
+    if (n !== 18 && records.every(r => r.later_completed.includes(n))) {
         units += weights[n - 1];
         out.completed.push(n);
     } const client = records.every(r => r.later_completed.includes(21)); if (client)
     out.completed.push(21); if (records.every(r => r.later_completed.includes(22)))
     out.completed.push(22); out.percent = percent(units); out.completed.unshift(1); out.next = allQuotes ? (allApprovals ? 'PUR-05' : 'PUR-04') : allIndents ? 'PUR-03' : 'PUR-02'; if (allQuotes && allApprovals) {
     for (let n = 5; n <= 20; n++) {
+        if (n === 18) continue;
         if (!out.completed.includes(n)) {
             out.next = 'PUR-' + String(n).padStart(2, '0');
             break;

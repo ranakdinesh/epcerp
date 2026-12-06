@@ -6,7 +6,7 @@ import sharp from 'sharp';
 import { handleAuth } from '../../src/server/auth/http';
 import { initializeAuth } from '../../src/server/auth/bootstrap';
 import { login } from '../../src/server/auth/sessions';
-import { pool, transaction } from '../../src/server/db';
+import { actor as setDatabaseActor, pool, transaction } from '../../src/server/db';
 import { AppError } from '../../src/server/errors';
 import { handleMaster } from '../../src/server/master/http';
 import { seal } from '../../src/server/master/documents/files';
@@ -20,6 +20,10 @@ import { workspace as quoteApprovals } from '../../src/server/purchasing/approva
 import { upload as uploadTechnical } from '../../src/server/purchasing/technical/evidence';
 import { upload as uploadSignedOrder } from '../../src/server/purchasing/orders/evidence';
 import { workspace as orderWorkspace } from '../../src/server/purchasing/orders/service';
+import { source as legacyGRNSource } from '../../src/server/purchasing/grns/context';
+import { store as engineerStore } from '../../src/server/purchasing/engineer-confirmations/repository';
+import { store as legacyGRNStore } from '../../src/server/purchasing/grns/repository';
+import { now } from '../../src/server/purchasing/core/time';
 import { indiaDate } from '../../src/server/personal-tasks/validation';
 import { project as createProject } from '../server-inbox/fixtures';
 import { definition } from '../server-master/catalogue-fixtures';
@@ -840,6 +844,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             const workflow = await readPurchase(fullProjectPath + itemPath);
             await purchase(itemPath + '/assignments', { version: workflow.package.version, rows: [
                 { number: 17, team: 'Site', doer_id: receiver.id, resolver_id: financeID, planned_date: due },
+                { number: 19, team: 'QA engineer', doer_id: buyerID, resolver_id: financeID, planned_date: due },
             ] });
             const assigned = await get(handlePurchasing, assignedPath, receiver.token);
             assert.ok(assigned.some((row: { project_id: string; package_id: string }) => row.project_id === project && row.package_id === itemPackage));
@@ -882,6 +887,9 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             assert.equal(partial.deliveries[0].photos.length, 2);
             assert.equal(partial.deliveries[0].photos[0].latitude, location.latitude);
             assert.equal((await projectProgress()).completed_steps.includes(17), false);
+            const premature = await readPurchase(fullProjectPath + itemPath + '/engineer-confirmation');
+            assert.equal(premature.source.available,false);
+            assert.deepEqual(premature.actions,[]);
             assert.equal((await submitPhotos(receiptInput, 2)).status, 409);
 
             const finalResponse = await submitPhotos({
@@ -908,6 +916,90 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             assert.deepEqual(await download(itemPath + '/site-receipt/warranty/' + warranty.warranties[0].file.id), pdf);
         }
         assert.ok((await projectProgress()).completed_steps.includes(17));
+        assert.equal((await projectProgress()).next_step, 'PUR-19');
+        const archivePath = '/purchase-fms/projects/' + project + '/grn-archive';
+        assert.deepEqual(await readPurchase(archivePath), []);
+        for (const [index, itemPackage] of packageIDs.entries()) {
+            const itemPath = '/purchase-workflow/' + itemPackage;
+            const workflow = await readPurchase(fullProjectPath + itemPath);
+            assert.equal(workflow.package.steps.some((step: { number: number }) => step.number === 18), false);
+            await assert.rejects(purchase(itemPath + '/assignments', { version: workflow.package.version, rows: [
+                { number: 18, team: 'QA archive', doer_id: buyerID, resolver_id: financeID, planned_date: due },
+            ] }), /GRN is archived/);
+            await assert.rejects(purchase(itemPath + '/grn', {version:0,action:'record'}), { status:410 });
+
+            if (groupTotal && index === 1) {
+                // Set up a record that would already exist on an upgraded installation.
+                await transaction(async db => {
+                    await setDatabaseActor(db, buyerID);
+                    const source = await legacyGRNSource(db, project, itemPackage);
+                    const at = now();
+                    await db.query('ALTER TABLE purchase_grns DISABLE TRIGGER purchase_grns_read_only');
+                    const record = await legacyGRNStore.save(db, {
+                        id: randomUUID(), project_id: project, package_id: itemPackage, source_snapshot: source,
+                        version:1, revision:1, is_active:true, created_at:at, updated_at:at, created_by_id:buyerID, updated_by_id:buyerID,
+                        grn:{status:'issued',grn_number:'QA-ARCHIVED-GRN',grn_date:date,received_qty:source.cleared_quantity,
+                            accepted_qty:source.cleared_quantity,rejected_qty:'0',uom:source.uom,store_keeper_name:'QA stores',
+                            remarks:'Historical inwarding',warranty_ref:'QA-WARRANTY',warranty_valid_until:due,file_name:''},
+                    });
+                    await legacyGRNStore.event(db,null,record,'record','Historical GRN test fixture',buyerID);
+                    await db.query('SET CONSTRAINTS ALL IMMEDIATE');
+                    await db.query('ALTER TABLE purchase_grns ENABLE TRIGGER purchase_grns_read_only');
+                    await db.query('SET CONSTRAINTS ALL DEFERRED');
+                    const g = record.grn;
+                    const snapshot = { ...record.source_snapshot, grn_id:record.id, grn_version:record.version, grn_revision:record.revision,
+                        grn_number:g.grn_number,grn_date:g.grn_date,received_qty:g.received_qty,accepted_qty:g.accepted_qty,
+                        rejected_qty:g.rejected_qty,warranty_ref:g.warranty_ref,warranty_valid_until:g.warranty_valid_until };
+                    const engineer = {id:randomUUID(),project_id:project,package_id:itemPackage,version:1,revision:1,
+                        is_active:true,created_at:at,updated_at:at,created_by_id:buyerID,updated_by_id:buyerID,source_snapshot:snapshot,
+                        confirmation:{status:'confirmed',confirmation_date:date,engineer_name:'Recorded legacy engineer',
+                            designation:'',mbook_ref:'',work_package_ref:'',remarks:''}};
+                    await db.query('ALTER TABLE purchase_engineer_confirmations DISABLE TRIGGER purchase_engineer_confirmations_guard');
+                    await db.query(`INSERT INTO purchase_engineer_confirmations
+                        (id, project_id, package_id, grn_id, grn_version, revision, status, version, source_snapshot, data,
+                         created_at, updated_at, created_by_id, updated_by_id)
+                        VALUES ($1,$2,$3,$4,$5,1,'confirmed',1,$6,$7,$8,$8,$9,$9)`,
+                    [engineer.id, project, itemPackage, record.id, record.version, JSON.stringify(snapshot), JSON.stringify(engineer), at, buyerID]);
+                    await engineerStore.event(db,null,engineer,'record','Historical PE test fixture',buyerID);
+                    await db.query('SET CONSTRAINTS ALL IMMEDIATE');
+                    await db.query('ALTER TABLE purchase_engineer_confirmations ENABLE TRIGGER purchase_engineer_confirmations_guard');
+                });
+                assert.equal((await readPurchase(archivePath))[0].grn_number, 'QA-ARCHIVED-GRN');
+                const archive = await readPurchase(fullProjectPath + itemPath + '/grn');
+                assert.equal(archive.record.grn.warranty_ref, 'QA-WARRANTY');
+                assert.deepEqual(archive.actions, []);
+            }
+
+            const engineerPath = itemPath + '/engineer-confirmation';
+            let workspace = await readPurchase(fullProjectPath + engineerPath);
+            if (groupTotal && index === 1) {
+                assert.equal(workspace.record.confirmation.status, 'confirmed');
+                assert.equal(workspace.record.source_snapshot.grn_number, 'QA-ARCHIVED-GRN');
+                const legacyAccounts = await readPurchase(fullProjectPath + itemPath + '/accounts-acceptance');
+                assert.equal(legacyAccounts.source.available,true);
+                assert.equal(legacyAccounts.source.grn_number,'QA-ARCHIVED-GRN');
+                workspace = await purchase(engineerPath,{version:workspace.record.version,action:'revise'});
+                assert.equal(workspace.record.source_snapshot.grn_id,undefined);
+            }
+            assert.ok(workspace.actions.includes('record'));
+            assert.ok(workspace.source.receipt_id);
+            assert.equal(workspace.source.grn_id, undefined);
+            const confirmation = {status:'confirmed',confirmation_date:date,engineer_name:'QA Engineer'};
+            const expectedVersion = workspace.record?.version ?? 0;
+            await assert.rejects(purchase(engineerPath, {version:expectedVersion,action:'record',confirmation:{...confirmation,confirmation_date:'2000-01-01'}}), /material receipt/);
+            const confirmed = await purchase(engineerPath, {version:expectedVersion,action:'record',confirmation});
+            assert.equal(confirmed.record.confirmation.status,'confirmed');
+            assert.equal(confirmed.record.source_snapshot.receipt_id, workspace.source.receipt_id);
+            const next = await readPurchase(fullProjectPath + itemPath + '/accounts-acceptance');
+            assert.equal(next.source.available, true, JSON.stringify(next.source.blockers));
+            assert.equal(next.source.receipt_id, workspace.source.receipt_id);
+            const accepted = await purchase(itemPath + '/accounts-acceptance', {version:0,action:'record',
+                acceptance:{status:'pending',booked_amount:'0'}});
+            assert.equal(accepted.record.source_snapshot.receipt_id, workspace.source.receipt_id);
+        }
+        assert.ok((await projectProgress()).completed_steps.includes(19));
+        assert.ok(!(await projectProgress()).completed_steps.includes(18));
+
     } finally {
         await sql.query('UPDATE auth.users SET is_active=false WHERE id=$1', [financeID]);
         storage.kill();

@@ -1,16 +1,6 @@
 import type { PackageRecord } from '../core/package-store';
-import type { Source as ReceiptSource } from '../site-receipts/types';
-export type Source = ReceiptSource & {
-    receipt_id: string;
-    receipt_version: number;
-    receipt_revision: number;
-    arrival_date: string;
-    receiving_officer: string;
-    packages_received: number;
-    packages_condition: string;
-    transit_damage_notes: string;
-    gate_entry_ref: string;
-};
+import type { DeliveredSource as Source } from '../site-receipts/types';
+export type { DeliveredSource as Source } from '../site-receipts/types';
 export type GRN = {
     status: string;
     grn_number: string;
