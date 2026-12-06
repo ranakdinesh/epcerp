@@ -1,8 +1,13 @@
 import 'server-only';
-import { createPDF } from '../documents/pdf';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createPDF, type Report } from '../documents/pdf';
+import { words } from '../documents/number-words';
+import type { Details } from '../orders/types';
 import type { Order } from '../orders/types';
 
 export type GroupOrderContent = {
+    issuer?: Pick<Details, 'issuer_name' | 'bill_to' | 'issuer_tax_reference' | 'issuer_registration'> & Partial<Pick<Details, 'issuer_email'>>;
     project: string;
     projectNumber: string;
     group: string;
@@ -31,70 +36,115 @@ export type GroupOrderContent = {
     }[];
 };
 
+function heading(report: Report, title: string, centered = false) {
+    const size = centered ? 13 : 10;
+    const lines = report.wrap(title, report.width, size, true);
+    report.space(lines.length * (size + 5) + 4);
+    report.font(true, size);
+    for (const line of lines) {
+        report.doc.text(line, report.left, report.y, {
+            width: report.width, align: centered ? 'center' : 'left', underline: true, lineBreak: false,
+        });
+        report.y += size + 5;
+    }
+    report.y += 4;
+}
+
+function labeled(label: string, value: string | undefined) {
+    return value ? label + ': ' + value : '';
+}
+
 export async function renderGroupOrder(order: GroupOrderContent, saved?: Order) {
-    const project = order.projectNumber + ' · ' + order.project;
+    const logo = await readFile(join(process.cwd(), 'public', 'vishal_technopower.png'));
+    const project = [order.projectNumber, order.project].filter(Boolean).join(' · ');
     const issued = saved?.state === 'released';
-    const title = issued ? 'Purchase order' : 'Draft purchase order';
+    const title = issued ? 'PURCHASE ORDER' : 'DRAFT PURCHASE ORDER';
+    const issuer = saved?.details ?? order.issuer;
+    const company = issuer?.issuer_name || 'Vishal Technopower Private Limited';
+    const [whole, fraction = '00'] = order.total.split('.');
+    const total = (order.currency === 'INR' ? 'Rs.' : order.currency) + ' ' +
+        BigInt(whole).toLocaleString('en-IN') + '.' + fraction.padEnd(2, '0');
+    const note = saved?.client_approval.decision;
+    const scope = saved?.source_snapshot.group_scope;
+    const date = saved?.details.date.split('-').reverse().join('.');
     return createPDF({
         title,
-        subtitle: saved?.details.issuer_name ?? 'Vishal Technopower Private Limited',
-        stamp: issued ? saved.number : saved ? 'Draft revision ' + saved.draft_revision : 'For internal review only',
-        footer: order.projectNumber + ' | ' + (issued ? saved.number : title),
+        subtitle: company,
+        pageChrome(report) {
+            const { doc, left, width } = report;
+            doc.image(logo, left + width - 310, 24, { fit: [310, 85], align: 'right' });
+            report.y = 116;
+            report.bottom = doc.page.height - 96;
+            const footer = doc.page.height - 79;
+            report.font(false, 9);
+            doc.text('Signature of the Vendor', left, footer, { lineBreak: false });
+            doc.text('For ' + company, left + width / 2, footer, {
+                width: width / 2, align: 'right', lineBreak: false,
+            });
+            report.font(true, 8);
+            doc.text([saved?.number, order.projectNumber, 'Page ' + report.pages].filter(Boolean).join(' · '),
+                left, footer + 19, { width, align: 'center', lineBreak: false });
+        },
     }, report => {
-        if (saved) {
-            const d = saved.details;
-            report.paragraph([d.issuer_address, d.issuer_tax_reference && 'GSTIN ' + d.issuer_tax_reference,
-                d.issuer_registration && 'Registration ' + d.issuer_registration, d.issuer_email].filter(Boolean).join('\n'));
-        }
-        report.heading('Supplier');
-        report.paragraph(order.vendor, true);
-        if (order.vendorAddress) report.paragraph(order.vendorAddress);
-        const contacts = [order.vendorContact, order.vendorEmail, order.vendorPhone].filter(Boolean);
-        if (contacts.length) report.paragraph(contacts.join(' · '));
-        if (order.vendorTaxReference) report.paragraph('GSTIN ' + order.vendorTaxReference);
-        if (order.vendorRegistration) report.paragraph('Vendor registration ' + order.vendorRegistration);
+        heading(report, title, true);
+        if (!issued)
+            report.paragraph(saved ? 'For client sign-off · Draft revision ' + saved.draft_revision : 'For internal review only', true, 9);
 
-        report.heading('Order details');
-        report.paragraph(project, true);
-        if (order.group) report.paragraph(order.group);
-        if (saved) {
-            report.paragraph('PO date ' + saved.details.date);
-            report.paragraph('LOI ' + saved.source_snapshot.loi_reference);
-            const approval = saved.client_approval.decision;
-            if (issued && approval)
-                report.paragraph('Client PO sign-off ' + approval.reference + ' · ' + approval.date);
-            report.heading('Billing and delivery addresses');
-            report.paragraph('Bill to\n' + saved.details.bill_to);
-            report.paragraph('Deliver to\n' + saved.details.delivery_address);
-        }
-        if (order.client) report.paragraph('Client ' + order.client);
-        if (order.quotation) report.paragraph('Vendor quotation ' + order.quotation);
-        if (order.financeApprovedDate) report.paragraph('Finance approval date ' + order.financeApprovedDate);
+        const cell = (...lines: (string | undefined)[]) => lines.filter(Boolean).join('\n');
+        report.table([{ title: '', width: 1 }, { title: '', width: 1 }], [
+            [
+                cell('Vendor’s Address', order.vendor, order.vendorAddress, labeled('Contact person', order.vendorContact),
+                    labeled('Mobile no.', order.vendorPhone), labeled('Email', order.vendorEmail),
+                    labeled('GST no.', order.vendorTaxReference), labeled('Vendor registration', order.vendorRegistration)),
+                cell('Purchase Order Details', labeled('Date', date), labeled('Purchase order no.', saved?.number),
+                    labeled('LOI reference', saved?.source_snapshot.loi_reference), labeled('Quotation', order.quotation),
+                    labeled('Finance approval date', order.financeApprovedDate), 'TOTAL VALUE (PRICE)  ' + total),
+            ],
+            [
+                cell('Billing Address', company, issuer?.bill_to, labeled('GST no.', issuer?.issuer_tax_reference),
+                    labeled('CIN / registration', issuer?.issuer_registration), labeled('Email', issuer?.issuer_email)),
+                cell('Shipping Address', saved?.details.delivery_address || 'To be confirmed in the PO draft'),
+            ],
+        ], { headerless: true, monochrome: true });
+        report.y += 2;
+        report.paragraph('Name of project: ' + project, true, 9.5);
+        if (order.client) report.paragraph('Client: ' + order.client, false, 9);
+        if (order.group) heading(report, order.group, true);
 
-        report.heading('Scope of supply');
         report.table([
-            { title: 'Item / SKU', width: 280 },
-            { title: 'Quantity', width: 55 },
-            { title: 'UOM', width: 55 },
-            { title: 'Warranty / guarantee', width: 125 },
-        ], order.items.map(item => [
-            [item.description, item.sku, item.manufacturer].filter(Boolean).join('\n'),
-            item.quantity,
-            item.uom,
-            item.warranty,
-        ]));
-        report.paragraph('All-inclusive order total  ' + order.currency + ' ' + order.total, true, 12);
-        const technical = saved?.source_snapshot.group_scope?.items;
-        if (technical?.length) {
-            report.heading('Approved technical references');
-            for (const item of technical)
-                report.paragraph([item.sku, item.technical.reference, item.technical.approval_date].filter(Boolean).join(' · '));
+            { title: 'S. No.', width: 40 },
+            { title: 'Description', width: 260 },
+            { title: 'Qty.', width: 50 },
+            { title: 'Unit', width: 45 },
+            { title: 'Warranty / guarantee', width: 120 },
+        ], order.items.map((item, index) => [
+            String(index + 1), cell(item.sku, item.description, item.manufacturer), item.quantity, item.uom, item.warranty,
+        ]), { monochrome: true });
+        report.y -= 12;
+        report.table([{ title: '', width: 395 }, { title: '', width: 120 }], [
+            ['Grand total (all-inclusive lump sum)', total],
+        ], { headerless: true, monochrome: true });
+        report.y += 8;
+        if (order.currency === 'INR') {
+            const paise = BigInt(fraction.padEnd(2, '0'));
+            report.paragraph('In Rupees: ' + words(BigInt(whole)) + (paise ? ' and ' + words(paise) + ' Paise' : '') + ' Only.', true, 9.5);
         }
 
-        report.heading('Delivery and payment');
-        if (order.deliveryDays > 0) report.paragraph('Quoted delivery lead time ' + order.deliveryDays + ' days');
-        if (order.deliveryTerms) report.paragraph(order.deliveryTerms);
-        if (order.paymentTerms) report.paragraph(order.paymentTerms);
+        if (scope?.items.length || note) {
+            heading(report, 'Important Note');
+            const approvals = (scope?.items ?? []).map(item =>
+                item.sku + ' · Technical approval ' + item.technical.reference + ' · ' + item.technical.approval_date);
+            report.paragraph(cell(note && 'Client PO sign-off: ' + note.reference + ' · ' + note.date, ...approvals), false, 9);
+        }
+        const delivery = order.deliveryDays > 0 ? order.deliveryDays + ' days from PO release' : 'To be confirmed in the PO draft';
+        const terms = ['Delivery schedule: ' + delivery, labeled('Delivery terms', order.deliveryTerms),
+            labeled('Payment terms', order.paymentTerms)].filter(Boolean);
+        const numberedTerms = terms.map((term, index) => (index + 1) + '. ' + term).join('\n');
+        const termsHeight = 24 + report.wrap(numberedTerms, report.width, 9.5).length * 15;
+        if (termsHeight <= report.bottom - report.top)
+            report.space(termsHeight);
+        heading(report, 'Terms & Conditions');
+        report.paragraph(numberedTerms, false, 9.5);
     });
 }
 

@@ -24,11 +24,18 @@ export async function draft(token: string, projectID: string, attemptID: string)
             invalid('vendor', 'The approved vendor is unavailable. Check their vendor record.');
         const parent = await project(db, projectID);
         const client = (await db.query('SELECT display_name FROM clients WHERE id=$1', [parent.client_id])).rows[0];
+        const issuer = (await db.query(`
+            SELECT legal_name AS issuer_name, cin AS issuer_registration, gstin AS issuer_tax_reference,
+                concat_ws(', ', NULLIF(registered_address, ''), NULLIF(registered_city, ''),
+                    NULLIF(registered_state, ''), NULLIF(registered_pincode, '')) AS bill_to
+            FROM public.company_profile WHERE singleton
+        `)).rows[0];
         const detail = (key: string) => {
             const value = vendor.data[key];
             return typeof value === 'string' ? value : '';
         };
         const content: GroupOrderContent = {
+            issuer,
             project: parent.name,
             projectNumber: parent.project_number,
             group: attempt.group_name,
@@ -37,7 +44,7 @@ export async function draft(token: string, projectID: string, attemptID: string)
             vendorAddress: detail('contact_address') || detail('location'),
             vendorContact: detail('contact_person_name') || detail('contact'),
             vendorPhone: detail('phone'),
-            vendorEmail: detail('email') || detail('contact'),
+            vendorEmail: detail('email'),
             vendorTaxReference: detail('gst_number'),
             vendorRegistration: detail('registration_reference'),
             quotation: attempt.reference,

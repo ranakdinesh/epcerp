@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { asset, createPDF } from '../documents/pdf';
+import { words } from '../documents/number-words';
 import { totals } from './content';
 import wording from './wording.json';
 import type { Content, Item } from './types';
@@ -10,13 +11,6 @@ export function itemDetails(i: Item) { const seen = new Set<string>(), out: stri
     seen.add(key);
     out.push(part);
 } return out; }
-export function words(n: bigint): string { const ones = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'], tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety']; if (n < BigInt(20))
-    return ones[Number(n)]; if (n < BigInt(100))
-    return tens[Number(n / BigInt(10))] + (n % BigInt(10) ? ' ' + ones[Number(n % BigInt(10))] : ''); for (const [value, label] of [['10000000', 'Crore'], ['100000', 'Lakh'], ['1000', 'Thousand'], ['100', 'Hundred']]) {
-    const v = BigInt(value);
-    if (n >= v)
-        return words(n / v) + ' ' + label + (n % v ? ' ' + words(n % v) : '');
-} return ''; }
 export async function render(c: Content, version: number) {
     const t = totals(c), letterhead = await readFile(asset('loi-documents/assets/letterhead.jpg'));
     return createPDF({ title: 'LETTER OF INTENT', subtitle: c.Project, letterhead, reference: c.reference, date: c.date.split('-').reverse().join('/'), footer: c.ProjectNumber + ' | Version ' + version, notice: wording.notice }, p => {
