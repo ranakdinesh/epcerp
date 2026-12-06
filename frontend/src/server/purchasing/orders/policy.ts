@@ -16,7 +16,7 @@ export function value(field: string, s: string, precision: number, positive = fa
 export function guard(s: Source) { if (!s.available || s.blockers.length)
     invalid('source', 'Resolve current supplier, Finance, technical and project blockers before preparing or releasing the PO'); for (const v of [s.project_id, s.package_id, s.sourcing_id, s.supplier.id, s.technical.case_id, s.technical.approval_file_id, s.item_id])
     id(v); if (s.sourcing_version < 1 || s.technical.version < 1 || s.technical.revision < 1 || !s.technical.qap_approved || !s.technical.conditions_closed || !s.loi_reference || !s.financial_reference || !isoDate(s.loi_date) || !isoDate(s.technical.approval_date) || !s.technical.reference || !s.supplier.name || !s.supplier.address || !s.description || !s.uom || !/^[A-Z]{3}$/.test(s.currency))
-    invalid('source', 'Actual released commercial, supplier and approved technical evidence is incomplete'); if (s.delivery_days < 1 || s.delivery_days > 3650 || !s.payment_terms || !s.warranty || !s.loi_terms)
+    invalid('source', 'Actual released commercial, supplier and approved technical evidence is incomplete'); if (s.delivery_days < (s.pricing_mode === 'group_total' ? 0 : 1) || s.delivery_days > 3650 || !s.payment_terms || !s.warranty || !s.loi_terms)
     invalid('terms', 'Actual approved delivery, payment, warranty and LOI terms are required');
     if (s.pricing_mode === 'group_total') {
         if (!s.group_scope || s.group_scope.items.length < 2 || s.unit_price || s.base ||
@@ -49,7 +49,9 @@ export function sameSource<T extends {
 }>(a: T, b: T) { const facts = (s: T) => { const { available, blockers, ...facts } = s; void available; void blockers; return facts; }; return isDeepStrictEqual(facts(a), facts(b)); }
 // Finance verification is release evidence. Changes to it do not alter the client-signed draft.
 export function sameOrderSource(a: Source, b: Source) {
-    return sameSource({ ...a, supplier_verification: '' }, { ...b, supplier_verification: '' });
+    // A missing quoted lead time can be supplied before the group draft is signed.
+    const days = b.group_scope && b.delivery_days === 0 ? 0 : a.delivery_days;
+    return sameSource({ ...a, delivery_days: days, supplier_verification: '' }, { ...b, supplier_verification: '' });
 }
 export function guardRelease(verification: string) {
     if (!verification)
@@ -69,7 +71,15 @@ export function validate(q: Command) { q = { ...q, reason: text('reason', q.reas
 export function details(raw: Details, s: Source, today: string) { const d = { ...raw }; for (const [field, n, required] of [['issuer_name', 200, true], ['issuer_address', 2000, true], ['issuer_tax_reference', 80, false], ['issuer_registration', 120, false], ['issuer_email', 254, false], ['bill_to', 2000, true], ['delivery_address', 2000, true]] as const)
     d[field] = text(field, d[field], n, required); if (d.issuer_email && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(d.issuer_email))
     invalid('issuer_email', 'Use a valid email address'); if (!isoDate(d.date) || d.date < s.loi_date || d.date < s.technical.approval_date || s.group_scope?.items.some(item => d.date < item.technical.approval_date) || d.date > today)
-    invalid('date', 'PO date must be between LOI/client approval and today'); return d; }
+    invalid('date', 'PO date must be between LOI/client approval and today');
+    if (s.group_scope && s.delivery_days === 0) {
+        const days = d.confirmed_delivery_days ?? '';
+        if (!/^[1-9][0-9]{0,3}$/.test(days) || Number(days) > 3650)
+            invalid('confirmed_delivery_days', 'Enter the agreed delivery lead time in days (1 to 3650).');
+    } else if (d.confirmed_delivery_days !== undefined) {
+        invalid('confirmed_delivery_days', 'Keep the delivery lead time from the approved quotation.');
+    }
+    return d; }
 export function fiscalYear(date: string) { if (!isoDate(date))
     invalid('date', 'Use a valid PO date'); return Number(date.slice(0, 4)) - (Number(date.slice(5, 7)) < 4 ? 1 : 0); }
 export function number(date: string, sequence: bigint) { const year = fiscalYear(date); if (sequence < BigInt(1) || sequence > BigInt(999999999))
@@ -100,6 +110,8 @@ export function apply(base: Order | null, a: Actor, caps: Capabilities, raw: Com
         out.draft_revision++;
         out.client_approval = { status: 'not_submitted', draft_revision: out.draft_revision, submitted_by_id: '', recorded_by_id: '' };
         out.source_snapshot = structuredClone(s);
+        if (out.details.confirmed_delivery_days)
+            out.source_snapshot.delivery_days = Number(out.details.confirmed_delivery_days);
     }
     else {
         if (!base)
@@ -107,6 +119,8 @@ export function apply(base: Order | null, a: Actor, caps: Capabilities, raw: Com
         if (!sameOrderSource(out.source_snapshot, s))
             throw stale();
         details(out.details, s, today);
+        if (s.group_scope && s.delivery_days === 0 && Number(out.details.confirmed_delivery_days) !== out.source_snapshot.delivery_days)
+            throw stale();
         if (q.action === 'submit_client') {
             if (out.draft_revision < 1)
                 invalid('order', 'Review and save the existing draft before client submission');

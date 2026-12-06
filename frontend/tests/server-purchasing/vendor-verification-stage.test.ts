@@ -198,7 +198,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             compliant: true, coverage_type: 'warranty', warranty_months: 12 }));
         const firstQuote = {
             document_id: doc.id, reference: 'QA quote', document_not_provided: true, no_document_reason: 'Synthetic manually received quotation',
-            received_date: date, valid_until: due, currency: 'INR', freight: '0', other_charges: '0', delivery_days: 14, delivery_terms: 'Ex works', payment_terms: 'Net 30',
+            received_date: date, valid_until: due, currency: 'INR', freight: '0', other_charges: '0', delivery_days: groupTotal ? 0 : 14, delivery_terms: 'Ex works', payment_terms: 'Net 30',
             ...(groupTotal ? { amount_mode: 'total_only', total_amount: '500.00' } : {}), lines: quoteLines,
         };
         const remaining = [];
@@ -234,7 +234,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         await assert.rejects(changeFreeze('unfreeze', receipt.record.version), /Quotations changed/);
         await assert.rejects(purchase(quotePath, {version: frozen.record.version, quote: {
             document_id: doc.id, reference: 'Frozen revision', document_not_provided: true, no_document_reason: 'Synthetic revision',
-            received_date: date, valid_until: due, currency: 'INR', freight: '0', other_charges: '0', delivery_days: 14, delivery_terms: 'Ex works', payment_terms: 'Net 30',
+            received_date: date, valid_until: due, currency: 'INR', freight: '0', other_charges: '0', delivery_days: groupTotal ? 0 : 14, delivery_terms: 'Ex works', payment_terms: 'Net 30',
             ...(groupTotal ? { amount_mode: 'total_only', total_amount: '500.00' } : {}), lines: quoteLines,
         }}), /Unfreeze negotiations/);
         const reopened = await changeFreeze('unfreeze', frozen.record.version);
@@ -356,9 +356,14 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
 
         }
 
-        let po = await purchase(orderPath, { version: 0, action: 'prepare', details: orderDetails });
+        if (groupTotal)
+            await assert.rejects(purchase(orderPath, { version: 0, action: 'prepare', details: orderDetails }), /lead time/i);
+        let po = await purchase(orderPath, { version: 0, action: 'prepare', details: {
+            ...orderDetails, ...(groupTotal ? { confirmed_delivery_days: '21' } : {}),
+        } });
         if (groupTotal) {
             assert.equal(po.order.source_snapshot.total, '500.00');
+            assert.equal(po.order.source_snapshot.delivery_days, 21);
             assert.equal(po.order.source_snapshot.unit_price, '');
             assert.equal(po.order.source_snapshot.group_scope.items.length, 2);
             assert.equal(po.actions.includes('release'), false);

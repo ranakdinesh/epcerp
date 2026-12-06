@@ -118,7 +118,7 @@ export function renderSaved(order: Order) {
         currency: source.currency,
         total: source.total,
         deliveryDays: source.delivery_days,
-        deliveryTerms: source.loi_terms,
+        deliveryTerms: source.group_scope?.delivery_terms ?? source.loi_terms,
         paymentTerms: source.payment_terms,
         items: source.group_scope?.items ?? [],
     }, order);
