@@ -10,6 +10,10 @@ export async function register() {
     const { startCredentialMail } = await import("./server/auth/mail");
     startCredentialMail();
   }
+  if (process.env.NEXT_RUNTIME === "nodejs" && process.env.EPCERP_PURCHASING_OWNER === "nextjs") {
+    const { startAdvanceEmail } = await import("./server/purchasing/advances/email");
+    startAdvanceEmail();
+  }
   if (process.env.NEXT_RUNTIME === "nodejs" && process.env.EPCERP_TENDER_INTAKE_OWNER === "nextjs") {
     const { startPublisher } = await import("./server/tenders/intake/publisher");
     startPublisher();
