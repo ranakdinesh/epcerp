@@ -1,37 +1,116 @@
 "use client";
-import {PurchaseSectionHeader} from "./purchase-layout";
-import {useEffect,useId,useState,type ReactNode,type SubmitEvent} from "react";
-import {PlusIcon} from "@heroicons/react/24/outline";
-import {DataGrid,GridAction} from "@/components/ui/data-grid";
-import {RecordDrawer} from "@/components/ui/record-drawer";
-import {ValidatedForm,ValidatedInput,ValidatedLabel,ValidatedSelect,ValidatedTextarea} from "@/components/ui/validated-controls";
-import {displayServerErrors} from "@/components/ui/server-field-errors";
-import {UserIdentity} from "@/components/personal-profile";
-import {certificateTitles,qualityCommand,type Certificate,type QualityAction,type QualityData,type QualitySource} from "./quality-model";
-const button="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50";
-const primary=`${button} border-transparent bg-blue-700 text-white`;
-const input="mt-2 block min-h-11 w-full rounded-lg border border-slate-300 bg-white p-3";
-export function QualityWorkspace({project,packageId}:{project:string;packageId:string}){
- const url=`/api/projects/${project}/purchase-workflow/${packageId}/quality`;
- const [data,setData]=useState<QualityData|null>(null),[error,setError]=useState(""),[reload,setReload]=useState(0),[editor,setEditor]=useState<{action:QualityAction;code:string}|null>(null),[view,setView]=useState<Certificate|null>(null),[notice,setNotice]=useState("");
- useEffect(()=>{const c=new AbortController();fetch(url,{cache:"no-store",signal:c.signal}).then(async r=>{const body=await r.json();if(!r.ok)throw Error(typeof body.detail==="string"?body.detail:"Cannot load quality certificates");if(!c.signal.aborted){setData(body);setError("");}}).catch(e=>{if(!c.signal.aborted){setData(null);setError(e.message);}});return()=>c.abort();},[url,reload]);
- if(!data)return <section>{error?<p role="alert">{error}</p>:<p role="status">Loading quality certificates…</p>}<button className={button} onClick={()=>setReload(n=>n+1)}>Retry</button></section>;
- const record=data.record,addCode=Object.keys(certificateTitles).find(code=>(data.certificate_actions[code]??[]).includes("record"));
- return <section className="space-y-4"><PurchaseSectionHeader title="Quality certificates" description={<>Record and verify all five required certificates against the current issued IR / IRN.</>}>{!record&&addCode&&<button className={`${primary} w-full sm:w-auto`} onClick={()=>setEditor({action:"record",code:addCode})}><PlusIcon className="h-5 w-5"/>Add certificate details</button>}</PurchaseSectionHeader>
- {notice&&<p role="status">{notice}</p>}{data.task_only&&<p className="text-sm">Your assigned quality task only.</p>}
- <QualitySourceDetails source={data.source}/><section className="space-y-2 text-sm"><h3 className="font-semibold">{data.eligibility.ready?"Quality checklist ready":"Quality checklist pending"} · {data.eligibility.verified_count} / {data.eligibility.required_count} verified</h3>{data.eligibility.blockers.length>0&&<ul className="list-disc space-y-1 pl-5">{data.eligibility.blockers.map((b,i)=><li key={`${i}:${b}`}>{b}</li>)}</ul>}<p>Expired certificates do not satisfy readiness. Quality readiness does not grant client dispatch clearance.</p></section>
- {record?<><CertificateGrid rows={record.certificates} actions={c=><><GridAction kind="view" label={`View ${c.code} certificate`} onClick={()=>setView(c)}/>{(data.certificate_actions[c.code]??[]).includes("record")&&<GridAction kind="edit" label={`Edit ${c.code} certificate`} onClick={()=>setEditor({action:"record",code:c.code})}/>}{["verify","revoke"].map(action=>(data.certificate_actions[c.code]??[]).includes(action)&&<button key={action} className={button} onClick={()=>setEditor({action:action as QualityAction,code:c.code})}>{action==="verify"?`Verify ${c.code}`:`Revoke ${c.code}`}</button>)}</>}/>{data.actions.includes("revise")&&<button className={button} onClick={()=>setEditor({action:"revise",code:""})}>Start quality revision</button>}
-</>:<section className="space-y-3 text-sm"><p>No certificate details have been saved. All five types below are required.</p><ul className="list-disc space-y-1 pl-5">{Object.entries(certificateTitles).map(([code,title])=><li key={code}>{code} · {title}</li>)}</ul></section>}
- {editor&&<QualityEditor key={`${record?.version??0}:${editor.action}:${editor.code}`} data={data} action={editor.action} initialCode={editor.code} url={url} close={()=>setEditor(null)} saved={next=>{setData(next);setEditor(null);setNotice("Quality certificate changes saved.");}}/>}
- {view&&<RecordDrawer title={`${view.code} certificate details`} wide onClose={()=>setView(null)}><CertificateDetails certificate={view}/></RecordDrawer>}
- </section>;
+
+import { useEffect, useRef, useState } from "react";
+import { ValidatedInput } from "@/components/ui/validated-controls";
+import { PurchaseSectionHeader } from "./purchase-layout";
+
+type SupportWorkspace = {
+  version: number;
+  done: boolean;
+  done_at: string | null;
+  can_upload: boolean;
+  can_complete: boolean;
+  source: { number: string; supplier_name: string; description: string; blockers: string[] };
+  files: { id: string; name: string }[];
+  existing_references: { title: string; cert_number: string; file_name: string }[];
+};
+
+const button = "inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50";
+const primary = `${button} border-transparent bg-blue-700 text-white`;
+
+function errorMessage(value: { detail?: unknown }) {
+  if (typeof value.detail === "string") return value.detail;
+  if (Array.isArray(value.detail)) return value.detail.map(error => String(error.msg)).join(" ");
+  return "Could not save supporting documents. Refresh before retrying.";
 }
-function CertificateGrid({rows,actions}:{rows:Certificate[];actions?:(c:Certificate)=>ReactNode}){return <DataGrid<Certificate & {id:string}> label="Quality certificates" rows={rows.map(c=>({...c,id:c.code}))} columns={[{key:"code",label:"Type",value:c=>c.code},{key:"title",label:"Certificate",value:c=>c.title},{key:"number",label:"Number",value:c=>c.cert_number||"Pending"},{key:"issuer",label:"Issuer",value:c=>c.issued_by||"Pending"},{key:"validity",label:"Valid until",value:c=>c.valid_until||"Not recorded"},{key:"verified",label:"Verification",value:c=>c.verified?"Verified":"Pending"}]} actions={actions}/>;}
-function QualitySourceDetails({source:s}:{source:QualitySource}){return <section className="space-y-2 rounded-xl border p-4 text-sm"><h3 className="font-semibold">Issued inspection report source</h3><div className="grid gap-2 sm:grid-cols-2"><p>PO: {s.number||"Pending"}</p><p>Supplier: {s.supplier_name||"Pending"}</p><p className="break-words">{s.description}</p><p>Cleared quantity: {s.cleared_quantity} {s.uom}</p><p>IR: {s.ir_number||"Pending"}</p><p>IRN: {s.irn_number||"Pending"}</p><p>Issued: {s.issue_date||"Pending"}</p><p>Report revision: {s.report_revision||"Pending"} · Version {s.report_version||"Pending"}</p></div>{s.blockers.length>0&&<p role="alert">{s.blockers.join("; ")}</p>}</section>;}
-function CertificateDetails({certificate:c}:{certificate:Certificate}){return <section className="space-y-4 text-sm"><dl className="grid gap-3 sm:grid-cols-2">{[["Type",c.code],["Certificate",c.title],["Certificate number",c.cert_number],["Issuer",c.issued_by],["Valid until",c.valid_until],["Document reference (file not uploaded)",c.file_name],["Verification",c.verified?"Verified":"Pending"]].map(([label,value])=><div key={label} className="min-w-0"><dt className="font-semibold">{label}</dt><dd className="mt-1 whitespace-pre-wrap break-words">{value||"Not recorded"}</dd></div>)}</dl>{c.verified_at&&<p>Verified by <UserIdentity id={c.verified_by_id} name="Certificate verifier"/> · {new Date(c.verified_at).toLocaleString()}</p>}<p>Updated by <UserIdentity id={c.updated_by_id} name="Quality recorder"/> · {new Date(c.updated_at).toLocaleString()}</p></section>;}
-function QualityEditor({data,action,initialCode,url,close,saved}:{data:QualityData;action:QualityAction;initialCode:string;url:string;close:()=>void;saved:(data:QualityData)=>void}){
- const formId=useId();const [code,setCode]=useState(initialCode),[busy,setBusy]=useState(false),[error,setError]=useState("");const c=data.record?.certificates.find(c=>c.code===code),details=action==="record";
- async function submit(event:SubmitEvent<HTMLFormElement>){event.preventDefault();const form=event.currentTarget;setBusy(true);setError("");try{const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(qualityCommand(data.record?.version??0,action,code,new FormData(form)))});const body=await response.json();if(!response.ok){if(!displayServerErrors(form,body))setError(typeof body.detail==="string"?body.detail:"Cannot save certificate. Your draft is retained; review current source and version before retrying.");return;}saved(body);}catch{setError("Cannot save certificate. Your draft is retained; check saved state before retrying.");}finally{setBusy(false);}}
- const title=action==="revise"?"Start quality revision":details?data.record?`Edit ${code} certificate`:"Add certificate details":`${action==="verify"?"Verify":"Revoke"} ${code} certificate`;
- return <RecordDrawer title={title} wide onClose={close} footer={<div className="flex justify-end gap-3"><button type="button" className={button} disabled={busy} onClick={close}>Cancel</button><button type="submit" form={formId} className={primary} disabled={busy}>{busy?"Saving…":action==="revise"?"Start revision":details?"Save changes":action==="verify"?"Confirm verification":"Revoke verification"}</button></div>}><ValidatedForm id={formId} onSubmit={submit} className="space-y-5"><QualitySourceDetails source={data.source}/>{action==="revise"?<p className="text-sm">Capture the current issued IRN and reset all five verifications. Saved certificate details and prior history are retained for a new review.</p>:details?<><p className="text-sm">Saving details clears this certificate’s verification. Number and issuer are needed before verification. Other certificate types retain their own evidence.</p><fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2">{!data.record?<ValidatedLabel className="block text-sm font-semibold sm:col-span-2">Certificate type<ValidatedSelect name="certificate_code" required value={code} onChange={e=>setCode(e.target.value)} className={input}>{Object.entries(certificateTitles).filter(([value])=>(data.certificate_actions[value]??[]).includes("record")).map(([value,label])=><option key={value} value={value}>{value} · {label}</option>)}</ValidatedSelect></ValidatedLabel>:<p className="text-sm sm:col-span-2">{code} · {certificateTitles[code]}</p>}<ValidatedLabel className="block text-sm font-semibold">Certificate number<ValidatedInput name="cert_number" maxLength={255} defaultValue={c?.cert_number??""} className={input}/></ValidatedLabel><ValidatedLabel className="block text-sm font-semibold">Issuer<ValidatedInput name="issued_by" maxLength={255} defaultValue={c?.issued_by??""} className={input}/></ValidatedLabel><ValidatedLabel className="block text-sm font-semibold">Valid until<ValidatedInput name="valid_until" type="date" defaultValue={c?.valid_until??""} className={input}/></ValidatedLabel><ValidatedLabel className="block text-sm font-semibold">Document reference (file not uploaded)<ValidatedInput name="file_name" maxLength={500} defaultValue={c?.file_name??""} className={input}/></ValidatedLabel></fieldset></>:<>{c&&<CertificateDetails certificate={c}/>}<p className="text-sm">{action==="verify"?"Confirm that you reviewed this certificate against the current issued IRN. The system records your identity and verification time.":"Withdraw this certificate’s verification. Details and earlier verification history remain retained."}</p></>}<ValidatedLabel className="block text-sm font-semibold">Reason<ValidatedTextarea name="reason" required disabled={busy} maxLength={2000} className={input}/></ValidatedLabel>{error&&<p role="alert">{error}</p>}</ValidatedForm></RecordDrawer>;
+
+export function QualityWorkspace({ project, packageId }: { project: string; packageId: string }) {
+  const url = `/api/projects/${project}/purchase-workflow/${packageId}/quality/support`;
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [data, setData] = useState<SupportWorkspace | null>(null);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState<"upload" | "done" | null>(null);
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    const abort = new AbortController();
+    fetch(url, { cache: "no-store", signal: abort.signal })
+      .then(async response => {
+        const body = await response.json();
+        if (!response.ok) throw new Error(errorMessage(body));
+        if (!abort.signal.aborted) { setData(body); setError(""); }
+      })
+      .catch(error => { if (!abort.signal.aborted) setError(error.message); });
+    return () => abort.abort();
+  }, [url]);
+
+  async function save(file?: File) {
+    if (!data || pending) return;
+    setPending(file ? "upload" : "done");
+    setError("");
+    setNotice("");
+    try {
+      const command = JSON.stringify({ version: data.version });
+      let response: Response;
+      if (file) {
+        const form = new FormData();
+        form.set("file", file);
+        form.set("reason", command);
+        response = await fetch(url + "/upload", { method: "POST", body: form });
+      } else {
+        response = await fetch(url, { method: "POST", body: command, headers: { "Content-Type": "application/json" } });
+      }
+      const body = await response.json();
+      if (!response.ok) throw new Error(errorMessage(body));
+      setData(body);
+      setNotice(file ? "Supporting document uploaded." : "Supporting documents marked Done.");
+      window.dispatchEvent(new CustomEvent("purchase-progress-saved", { detail: project }));
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not save supporting documents.");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  return <section className="space-y-4">
+    <PurchaseSectionHeader title="Supporting Documents for Dispatch Clearance"
+      description={data?.source.number ? `${data.source.number} · ${data.source.supplier_name}` : undefined}/>
+    {error && <p role="alert" className="rounded-lg border border-red-200 p-3 text-sm text-red-800">{error}</p>}
+    {!data && !error && <p role="status">Loading supporting documents…</p>}
+    {data && <>
+      <p className="text-sm">{data.source.description}</p>
+      {data.source.blockers.length > 0 && <p role="alert" className="text-sm">{data.source.blockers.join(" · ")}</p>}
+      <p role="status" className="text-sm font-semibold">
+        {data.done ? "Done" : "Pending"}{data.done_at && ` · ${new Date(data.done_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`}
+      </p>
+      {notice && <p role="status" className="text-sm">{notice}</p>}
+      {data.files.length > 0 && <ul className="divide-y rounded-xl border">
+        {data.files.map(file => <li key={file.id} className="px-4 py-3 text-sm">
+          <a className="break-all underline" href={`${url}/files/${file.id}`}>{file.name}</a>
+        </li>)}
+      </ul>}
+      {data.existing_references.length > 0 && <section className="space-y-2 text-sm">
+        <h3 className="font-semibold">Existing certificate references</h3>
+        <ul className="space-y-1">
+          {data.existing_references.map(reference => <li key={reference.title}>
+            {[reference.title, reference.cert_number, reference.file_name].filter(Boolean).join(" · ")}
+          </li>)}
+        </ul>
+      </section>}
+      {!data.done && (data.can_upload || data.can_complete) && <>
+        <p id="dispatch-support-help" className="text-sm">Upload at least one PDF, PNG or JPEG before marking Done.</p>
+        <ValidatedInput ref={fileInput} type="file" accept="application/pdf,image/png,image/jpeg" className="hidden" onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (file) void save(file);
+        }}/>
+        <div className="flex flex-wrap gap-3">
+          <button type="button" className={button} disabled={!data.can_upload || !!pending}
+            onClick={() => fileInput.current?.click()}>{pending === "upload" ? "Uploading…" : "Upload"}</button>
+          <button type="button" className={primary} disabled={!data.can_complete || !!pending}
+            aria-describedby="dispatch-support-help" onClick={() => void save()}>{pending === "done" ? "Saving…" : "Done"}</button>
+        </div>
+      </>}
+    </>}
+  </section>;
 }

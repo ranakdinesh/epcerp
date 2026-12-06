@@ -59,7 +59,10 @@ export function can(r: Record | null, a: Actor, c: Capabilities, q: Command, s: 
         invalid('certificate', 'Record certificate details first');
     return;
 } if (!r.is_active || r.project_id !== s.project_id || r.package_id !== s.package_id)
-    throw missing(); if (q.action === 'revise') {
+    throw missing();
+    if (r.supporting_documents)
+        invalid('action', 'Use the supporting documents on the current inspection report');
+    if (q.action === 'revise') {
     if (sameSource(r.source_snapshot, s))
         invalid('revision', 'Current source is unchanged; edit or revoke a certificate instead');
     return;
@@ -109,7 +112,15 @@ catch {
     persisted = false;
 } if (r.version < 1 || r.revision < 1 || !persisted)
     out.blockers.push('Use a persisted quality revision'); if (r.project_id !== s.project_id || r.package_id !== s.package_id || !sameSource(r.source_snapshot, s))
-    out.blockers.push('Quality verification belongs to an obsolete report; start a revision'); for (const [code, title] of definitions) {
+    out.blockers.push(r.supporting_documents ? 'Supporting documents belong to a previous IR / IRN revision' : 'Quality verification belongs to an obsolete report; start a revision');
+    if (r.supporting_documents) {
+        if (!r.supporting_documents.files.length) out.blockers.push('Upload at least one supporting document');
+        if (!r.supporting_documents.done_at || !r.supporting_documents.done_by_id)
+            out.blockers.push('Mark supporting documents Done');
+        out.ready = !out.blockers.length;
+        return out;
+    }
+    for (const [code, title] of definitions) {
     let found = false;
     for (const cert of r.certificates) {
         if (cert.code !== code)
@@ -148,4 +159,4 @@ catch {
 } if (r.certificates.length !== definitions.length)
     out.blockers.push('Retain the five required certificate records'); out.ready = !out.blockers.length && out.verified_count === out.required_count; return out; }
 export function verified(r: Record | null, s: Source, today: string) { if (!readiness(r, s, today).ready)
-    invalid('quality', 'Current required certificates must all be verified and valid'); return structuredClone(r!); }
+    invalid('quality', 'Complete the supporting documents for dispatch clearance'); return structuredClone(r!); }

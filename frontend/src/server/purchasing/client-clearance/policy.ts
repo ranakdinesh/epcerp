@@ -10,9 +10,9 @@ export const forbidden = () => new PurchaseError(403, 'Current clearance permiss
 export const missing = () => new PurchaseError(404, 'Clearance or current cleared inspection not found');
 export const stale = () => new PurchaseError(409, 'Clearance or inspection evidence changed; retain your draft, reload and review');
 export function guard(s: Source) { if (!s.available || s.blockers.length)
-    invalid('source', 'Resolve current quality, IRN and project/package blockers first'); for (const v of [s.project_id, s.package_id, s.quality_id, s.report_id, s.order_id, s.inspection_id])
+    invalid('source', 'Complete supporting documents, issued IRN and current package requirements'); for (const v of [s.project_id, s.package_id, s.quality_id, s.report_id, s.order_id, s.inspection_id])
     id(v); if (s.quality_version < 1 || s.quality_revision < 1 || s.report_version < 1 || s.report_revision < 1 || s.inspection_version < 1 || s.order_version < 2 || !isoDate(s.issue_date) || !s.ir_number || !s.irn_number || !s.number || !s.supplier_name || !s.description || !s.uom)
-    invalid('source', 'Use the actual current verified quality and issued IRN'); quantity('source', s.cleared_quantity, true); }
+    invalid('source', 'Use the current supporting documents and issued IRN'); quantity('source', s.cleared_quantity, true); }
 export function accessGuard(a: Actor, c: Capabilities, write: boolean) { if (!a.active || !a.id)
     throw new PurchaseError(401, 'Authentication required'); if (!c.read || write && (!c.write || !c.work))
     throw forbidden(); }

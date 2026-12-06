@@ -24,6 +24,7 @@ import * as advances from './advances/service';
 import * as inspections from './inspections/service';
 import * as inspectionReports from './inspection-reports/service';
 import * as quality from './quality/service';
+import * as supportingDocuments from './quality/support';
 import * as clientClearance from './client-clearance/service';
 import * as dispatch from './dispatch/service';
 import * as siteReceipts from './site-receipts/service';
@@ -308,6 +309,22 @@ export async function handlePurchasing(request: Request) {
                     return json(await service.workspace(token, p, id));
                 if (m === 'POST')
                     return json(await service.execute(token, p, id, await body(request, stageFields[sub])));
+            }
+            if (sub === 'quality' && parts[5] === 'support') {
+                if (n === 6 && m === 'GET')
+                    return json(await supportingDocuments.workspace(token, p, id));
+                if (n === 6 && m === 'POST')
+                    return json(await supportingDocuments.save(token, p, id, await body(request, ['version'])));
+                if (n === 7 && parts[6] === 'upload' && m === 'POST') {
+                    const file = await multipart(request, true);
+                    let command: unknown;
+                    try { command = JSON.parse(file.reason); } catch { invalid('body', 'Include the current supporting document version'); }
+                    return json(await supportingDocuments.save(token, p, id, command, file));
+                }
+                if (n === 8 && parts[6] === 'files' && m === 'GET') {
+                    const result = await supportingDocuments.download(token, p, id, parts[7]);
+                    return binary(result.data, result.file.name, result.file.mime, true);
+                }
             }
             if (sub === 'inspection-report' && parts[5] === 'evidence') {
                 if (n === 7 && m === 'POST') {
