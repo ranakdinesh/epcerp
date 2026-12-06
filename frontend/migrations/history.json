@@ -43,5 +43,8 @@
   },
   "000133_purchase_dispatch_lr_docket.up.sql": {
     "sha256": "0f04914e787eb6ce3aadce489fc92555fa45fe88e42ce322f57ca02d9548eb4a"
+  },
+  "000134_site_receipt_delivery_evidence.up.sql": {
+    "sha256": "8421438be11be125b0097f47c84f21777f019a6446df8a60e693180880a076ca"
   }
 }

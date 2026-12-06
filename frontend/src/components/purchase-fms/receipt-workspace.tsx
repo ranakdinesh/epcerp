@@ -1,40 +1,270 @@
 "use client";
-import {PurchaseSectionHeader} from "./purchase-layout";
-import {useEffect,useId,useState,type SubmitEvent} from "react";
-import {PlusIcon} from "@heroicons/react/24/outline";
-import {DataGrid,GridAction} from "@/components/ui/data-grid";
-import {RecordDrawer} from "@/components/ui/record-drawer";
-import {ValidatedForm,ValidatedInput,ValidatedLabel,ValidatedSelect,ValidatedTextarea} from "@/components/ui/validated-controls";
-import {displayServerErrors} from "@/components/ui/server-field-errors";
-import {UserIdentity} from "@/components/personal-profile";
-import {indiaDate} from "./acceptance-model";
-import {receiptCommand,receiptLabels,type ReceiptData,type ReceiptRecord,type ReceiptSource,type ReceiptStatus} from "./receipt-model";
-const button="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50";
-const primary=`${button} border-transparent bg-blue-700 text-white`;
-const input="mt-2 block min-h-11 w-full rounded-lg border border-slate-300 bg-white p-3";
-export function ReceiptWorkspace({project,packageId}:{project:string;packageId:string}){
- const url=`/api/projects/${project}/purchase-workflow/${packageId}/site-receipt`;
- const [data,setData]=useState<ReceiptData|null>(null),[error,setError]=useState(""),[reload,setReload]=useState(0),[action,setAction]=useState<"record"|"revise"|null>(null),[view,setView]=useState(false),[notice,setNotice]=useState("");
- useEffect(()=>{const c=new AbortController();fetch(url,{cache:"no-store",signal:c.signal}).then(async r=>{const body=await r.json();if(!r.ok)throw Error(typeof body.detail==="string"?body.detail:"Cannot load site receipt");if(!c.signal.aborted){setData(body);setError("");}}).catch(e=>{if(!c.signal.aborted){setData(null);setError(e.message);}});return()=>c.abort();},[url,reload]);
- if(!data)return <section>{error?<p role="alert">{error}</p>:<p role="status">Loading Site Material Receipt…</p>}<button className={button} onClick={()=>setReload(n=>n+1)}>Retry</button></section>;
- const record=data.record,canWrite=data.actions.includes("record");
- return <section className="space-y-4"><PurchaseSectionHeader title="Site material receipt" description={<>Record physical arrival, package condition and receiving responsibility against current dispatch.</>}>{canWrite&&!record&&<button className={`${primary} w-full sm:w-auto`} onClick={()=>setAction("record")}><PlusIcon className="h-5 w-5"/>Add Site Material Receipt</button>}</PurchaseSectionHeader>
- {notice&&<p role="status">{notice}</p>}{data.source.blockers.length>0&&<p role="alert">{data.source.blockers.join("; ")}</p>}{data.task_only&&<p className="text-sm">Your assigned Site Material Receipt task only.</p>}
- <ReceiptSourceDetails source={data.source}/>
- {record?<><DataGrid<ReceiptRecord> label="Site material receipt records" rows={[record]} columns={[{key:"number",label:"PO",value:r=>r.source_snapshot.number},{key:"status",label:"Status",value:r=>receiptLabels[r.receipt.status]},{key:"officer",label:"Receiving officer",value:r=>r.receipt.receiving_officer||"Pending"},{key:"date",label:"Arrival date",value:r=>r.receipt.arrival_date||"Pending"},{key:"packages",label:"Packages",value:r=>r.receipt.packages_received},{key:"condition",label:"Condition",value:r=>conditionLabels[r.receipt.packages_condition]}]} actions={()=><><GridAction kind="view" label="View Site Material Receipt" onClick={()=>setView(true)}/>{canWrite&&<GridAction kind="edit" label="Edit Site Material Receipt" onClick={()=>setAction("record")}/>}</>}/>
- {data.actions.includes("revise")&&<button className={button} onClick={()=>setAction("revise")}>Start receipt revision</button>}
- {record.receipt.status==="delivered_at_site"&&<p className="text-sm">Physical receipt is retained. Corrections require a reasoned revision. GRN records accepted and rejected material quantities separately.</p>}
-</>:<p>No site receipt has been recorded for this package.</p>}
- {action&&<ReceiptEditor key={`${record?.version??0}:${action}`} data={data} action={action} url={url} close={()=>setAction(null)} saved={next=>{setData(next);setAction(null);setNotice("Site material receipt saved.");}}/>}
- {view&&record&&<RecordDrawer title="Site Material Receipt details" wide onClose={()=>setView(false)}><ReceiptDetails record={record}/></RecordDrawer>}
- </section>;
+
+import { useEffect, useState, type SubmitEvent } from "react";
+import { UserIdentity } from "@/components/personal-profile";
+import { ValidatedForm, ValidatedInput, ValidatedLabel, ValidatedSelect, ValidatedTextarea } from "@/components/ui/validated-controls";
+import { serverErrorMessage } from "@/components/ui/server-field-errors";
+import { read } from "./data";
+import { PurchaseSectionHeader } from "./purchase-layout";
+
+type Location = { latitude: number; longitude: number; accuracy: number; located_at: string };
+type FileReference = { id: string; name: string };
+type Proof = { file: File; location: Location };
+type Receipt = {
+  po: string; item: string; lr: string; uom: string; dispatch_date: string; today: string; blockers: string[];
+  version: number; dispatch_version: number; expected: string; received: string; remaining: string;
+  completed: boolean; legacy: boolean; can_receive: boolean; can_revise: boolean; can_upload_warranty: boolean;
+  deliveries: { quantity: string; arrival_date: string; actor_id: string; recorded_at: string; photos: (FileReference & Location)[] }[];
+  warranties: { file: FileReference; uploaded_at: string; uploaded_by_id: string }[];
+};
+
+const input = "mt-1 block min-h-12 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2";
+const primary = "min-h-12 w-full rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white disabled:opacity-50 sm:w-auto";
+const secondary = "min-h-12 w-full rounded-lg border border-slate-300 px-4 py-2 font-semibold disabled:opacity-50 sm:w-auto";
+const dayLabel = (date: string) => date.split("-").reverse().join("-");
+const localTime = (time: string) => new Date(time).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+
+function locatePhoto(): Promise<Location> {
+  if (!window.isSecureContext || !navigator.geolocation)
+    return Promise.reject(new Error("Open this page over HTTPS to capture a photo with its location."));
+  return new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(position => {
+    const { latitude, longitude, accuracy } = position.coords;
+    resolve({ latitude, longitude, accuracy, located_at: new Date(position.timestamp).toISOString() });
+  }, error => reject(new Error(error.code === 1
+    ? "Allow location access for this site, then take the photo again."
+    : "Could not get the device location. Turn on location services and try again.")),
+  { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }));
 }
-function ReceiptSourceDetails({source:s}:{source:ReceiptSource}){return <section className="space-y-2 rounded-xl border p-4 text-sm"><h3 className="font-semibold">Current material dispatch source</h3><div className="grid gap-2 sm:grid-cols-2"><p>PO: {s.number||"Pending"}</p><p>Supplier: {s.supplier_name||"Pending"}</p><p className="break-words">{s.description}</p><p>Cleared allowance: {s.cleared_quantity} {s.uom}</p><p>LR: {s.lr_number||"Pending"}</p><p>Actual dispatch: {s.dispatch_date||"Pending"}</p><p>Transporter: {s.transporter_name||"Pending"}</p><p>Dispatch revision: {s.dispatch_revision||"Pending"} · Version {s.dispatch_version||"Pending"}</p></div><p>Package count describes physical packages. It is separate from material quantity and GRN stock acceptance.</p></section>;}
-const conditionLabels={not_checked:"Not checked",intact:"Intact",minor_damage:"Minor damage",quarantine:"Quarantine"};
-const receiptFields=[{name:"arrival_date",label:"Actual site arrival date",date:true},{name:"receiving_officer",label:"Receiving officer",max:300},{name:"packages_received",label:"Packages received",count:true},{name:"packages_condition",label:"Package condition",condition:true},{name:"transit_damage_notes",label:"Transit damage notes",max:4000},{name:"gate_entry_ref",label:"Gate entry reference",max:200}] as const;
-function ReceiptDetails({record}:{record:ReceiptRecord}){const d=record.receipt;return <section className="space-y-4 text-sm"><ReceiptSourceDetails source={record.source_snapshot}/><dl className="grid gap-3 sm:grid-cols-2"><div><dt className="font-semibold">Status</dt><dd>{receiptLabels[d.status]}</dd></div>{receiptFields.map(f=><div key={f.name} className="min-w-0"><dt className="font-semibold">{f.label}</dt><dd className="mt-1 whitespace-pre-wrap break-words">{f.name==="packages_condition"?conditionLabels[d.packages_condition]:d[f.name]===0?"0":d[f.name]||"Not recorded"}</dd></div>)}</dl><p>Created by <UserIdentity id={record.created_by_id} name="Receipt creator"/> · {new Date(record.created_at).toLocaleString()}</p><p>Updated by <UserIdentity id={record.updated_by_id} name="Receipt recorder"/> · {new Date(record.updated_at).toLocaleString()} · Version {record.version} · Revision {record.revision}</p></section>;}
-function ReceiptEditor({data,action,url,close,saved}:{data:ReceiptData;action:"record"|"revise";url:string;close:()=>void;saved:(data:ReceiptData)=>void}){
- const formId=useId(),r=data.record?.receipt;const [status,setStatus]=useState<ReceiptStatus>(r?.status??"pending"),[busy,setBusy]=useState(false),[error,setError]=useState("");const delivered=status==="delivered_at_site";
- async function submit(event:SubmitEvent<HTMLFormElement>){event.preventDefault();const form=event.currentTarget;setBusy(true);setError("");try{const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(receiptCommand(data.record?.version??0,action,new FormData(form)))});const body=await response.json();if(!response.ok){if(!displayServerErrors(form,body))setError(typeof body.detail==="string"?body.detail:"Cannot save receipt. Your draft is retained; review current source and version before retrying.");return;}saved(body);}catch{setError("Cannot save receipt. Your draft is retained; check saved state before retrying.");}finally{setBusy(false);}}
- return <RecordDrawer title={action==="revise"?"Start receipt revision":data.record?"Edit Site Material Receipt":"Add Site Material Receipt"} wide onClose={close} footer={<div className="flex justify-end gap-3"><button type="button" className={button} disabled={busy} onClick={close}>Cancel</button><button type="submit" form={formId} className={primary} disabled={busy}>{busy?"Saving…":action==="revise"?"Start revision":"Save changes"}</button></div>}><ValidatedForm id={formId} onSubmit={submit} className="space-y-5"><ReceiptSourceDetails source={data.source}/>{action==="revise"?<p className="text-sm">Reset receipt to pending and capture the current dispatch. Prior arrival, condition and actor history remain available for review.</p>:<fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2"><ValidatedLabel className="block text-sm font-semibold">Receipt status<ValidatedSelect name="status" required value={status} onChange={e=>setStatus(e.target.value as ReceiptStatus)} className={input}>{Object.entries(receiptLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</ValidatedSelect></ValidatedLabel>{receiptFields.map(f=><ValidatedLabel key={f.name} className={`block text-sm font-semibold ${f.name==="transit_damage_notes"?"sm:col-span-2":""}`}>{f.label}{"condition" in f?<ValidatedSelect name={f.name} required defaultValue={r?.packages_condition??"not_checked"} className={input}>{Object.entries(conditionLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</ValidatedSelect>:f.name==="transit_damage_notes"?<ValidatedTextarea name={f.name} maxLength={4000} defaultValue={r?.transit_damage_notes??""} className={input}/>:<ValidatedInput name={f.name} type={"date" in f?"date":"count" in f?"number":"text"} required={"count" in f||delivered&&["arrival_date","receiving_officer"].includes(f.name)} min={f.name==="arrival_date"?data.source.dispatch_date:"count" in f?0:undefined} max={"date" in f?indiaDate():"count" in f?2147483647:undefined} step={"count" in f?1:undefined} maxLength={"max" in f?f.max:undefined} defaultValue={r?.[f.name]??("count" in f?0:"")} className={input}/>}</ValidatedLabel>)}</fieldset>}<ValidatedLabel className="block text-sm font-semibold">Reason<ValidatedTextarea name="reason" required disabled={busy} maxLength={2000} className={input}/></ValidatedLabel>{error&&<p role="alert">{error}</p>}</ValidatedForm></RecordDrawer>;
+
+async function preparePhoto(file: File) {
+  if (["image/jpeg", "image/png"].includes(file.type) && file.size <= 2 * 1024 * 1024) return file;
+  let image: ImageBitmap;
+  try { image = await createImageBitmap(file); }
+  catch { throw new Error("Could not open this photo. Use the camera in JPEG mode or select a JPEG or PNG."); }
+  try {
+    const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Unable to prepare the photo. Try a smaller JPEG or PNG.");
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.8));
+    if (!blob || blob.size > 2 * 1024 * 1024) throw new Error("This photo is too large. Take it again at a lower resolution.");
+    return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  } finally { image.close(); }
+}
+
+function normalizedQuantity(value: string) {
+  if (!/^\d+(?:\.\d+)?$/.test(value)) return "";
+  const [whole, fraction = ""] = value.split(".");
+  const integer = whole.replace(/^0+(?=\d)/, "");
+  const decimals = fraction.replace(/0+$/, "");
+  return decimals ? `${integer}.${decimals}` : integer;
+}
+
+export function ReceiptWorkspace({ project, packageId }: { project: string; packageId: string }) {
+  const url = `/api/projects/${project}/purchase-workflow/${packageId}/site-receipt`;
+  const [data, setData] = useState<Receipt | null>(null);
+  const [quantity, setQuantity] = useState("");
+  const [photos, setPhotos] = useState<Proof[]>([]);
+  const [capturing, setCapturing] = useState(false);
+  const [fixStatus, setFixStatus] = useState("");
+  const [busy, setBusy] = useState<"delivery" | "warranty" | "revision" | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [refresh, setRefresh] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    read<Receipt>(url + "/deliveries", controller.signal)
+      .then(value => { if (!controller.signal.aborted) { setData(value); setError(""); } })
+      .catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    return () => controller.abort();
+  }, [url, refresh]);
+
+  function reloadReceipt() {
+    setPhotos([]);
+    setQuantity("");
+    setFixStatus("");
+    setRefresh(value => value + 1);
+  }
+
+  async function capture(file?: File) {
+    if (!file || photos.length >= 5 || capturing) return;
+    setCapturing(true);
+    setError("");
+    setFixStatus("Finding the device location…");
+    try {
+      const [location, photo] = await Promise.all([locatePhoto(), preparePhoto(file)]);
+      setPhotos(prior => [...prior, { file: photo, location }]);
+      setFixStatus("Photo added with location.");
+    } catch (error) {
+      setFixStatus("");
+      setError(error instanceof Error ? error.message : "Could not capture a geotagged photo.");
+    } finally { setCapturing(false); }
+  }
+
+  async function submitDelivery(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!data || busy || capturing) return;
+    if (!photos.length) { setError("Take at least one proof photo with location before saving."); return; }
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const payload = new FormData();
+    photos.forEach(({ file }, index) => payload.set(index === 0 ? "file" : `file_${index + 1}`, file));
+    payload.set("reason", JSON.stringify({
+      version: data.version, dispatch_version: data.dispatch_version,
+      received_quantity: quantity, arrival_date: fields.get("arrival_date"),
+      packages_received: Number(fields.get("packages_received") || 0),
+      packages_condition: fields.get("packages_condition"),
+      notes: fields.get("notes"), gate_entry_ref: fields.get("gate_entry_ref"),
+      locations: photos.map(photo => photo.location),
+    }));
+    setBusy("delivery");
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(url + "/deliveries", { method: "POST", body: payload });
+      const result = await response.json();
+      if (!response.ok) throw new Error(serverErrorMessage(result, "Could not record delivery."));
+      setData(result);
+      setPhotos([]);
+      setFixStatus("");
+      setQuantity("");
+      form.reset();
+      setNotice(result.completed ? "Receipt marked Done." : "Partial delivery saved. Remaining material is still pending.");
+      window.dispatchEvent(new CustomEvent("purchase-progress-saved", { detail: project }));
+    } catch (error) { setError(error instanceof Error ? error.message : "Could not confirm the save. Reload the receipt before retrying."); }
+    finally { setBusy(null); }
+  }
+
+  async function uploadWarranty(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const form = event.currentTarget;
+    const payload = new FormData(form);
+    setBusy("warranty");
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(url + "/warranty", { method: "POST", body: payload });
+      const result = await response.json();
+      if (!response.ok) throw new Error(serverErrorMessage(result, "Could not upload the warranty document."));
+      setData(result);
+      form.reset();
+      setNotice("Warranty or supporting document uploaded.");
+    } catch (error) { setError(error instanceof Error ? error.message : "Unable to confirm the warranty upload."); }
+    finally { setBusy(null); }
+  }
+
+  async function revise() {
+    if (!data || busy) return;
+    setBusy("revision");
+    setError("");
+    try {
+      const response = await fetch(url, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ version: data.version, action: "revise", reason: "Start receipt for the current dispatch revision" }),
+      });
+      if (!response.ok) throw new Error(serverErrorMessage(await response.json(), "Unable to start the updated receipt."));
+      reloadReceipt();
+    } catch (error) { setError(error instanceof Error ? error.message : "Unable to start the updated receipt."); }
+    finally { setBusy(null); }
+  }
+
+  const markingDone = data && normalizedQuantity(quantity) === data.remaining;
+  return <section className="mx-auto w-full max-w-3xl space-y-5">
+    <PurchaseSectionHeader title="Material Received at Site" description={data?.po ? `${data.po} · ${data.item}` : undefined}/>
+    {error && <div role="alert" className="rounded-lg border border-red-200 p-3 text-sm text-red-800">
+      {error} <button type="button" className="ml-1 min-h-11 underline" onClick={reloadReceipt}>Reload receipt</button>
+    </div>}
+    {notice && <p role="status" className="rounded-lg border border-green-200 p-3 text-sm">{notice}</p>}
+    {!data && !error && <p role="status">Loading the receipt…</p>}
+    {data?.blockers.length ? <ul role="status" className="list-disc space-y-1 pl-5">{data.blockers.map((blocker,index) => <li key={index}>{blocker}</li>)}</ul> : null}
+
+    {!!data?.expected && data.expected !== "0" && <section className="space-y-3 rounded-xl border p-4">
+      <p role="status" className="font-semibold">{data.completed ? "Done" : data.deliveries.length ? "Partial delivery" : "Awaiting receipt"}</p>
+      <dl className="grid grid-cols-1 gap-3 text-sm min-[360px]:grid-cols-3">
+        {([["Expected", data.expected], ["Received", data.received], ["Remaining", data.remaining]] as const).map(([label,value]) =>
+          <div key={label} className="min-w-0"><dt>{label}</dt><dd className="break-words font-semibold">{value} {data.uom}</dd></div>)}
+      </dl>
+      {data.lr && <p className="text-sm">LR {data.lr} · Dispatched {dayLabel(data.dispatch_date)}</p>}
+      {data.legacy && <p className="text-sm">This receipt was completed before photo evidence was introduced.</p>}
+    </section>}
+
+    {data?.can_revise && <div className="space-y-2"><p>Dispatch details changed. Start a receipt for the current dispatch revision.</p>
+      <button type="button" className={secondary} onClick={() => void revise()} disabled={!!busy}>Start updated receipt</button></div>}
+
+    {data?.can_receive && <ValidatedForm key={`${data.dispatch_version}:${data.version}:${refresh}`} className="space-y-4 rounded-xl border p-4" onSubmit={submitDelivery}>
+      <h3 className="font-semibold">Record delivery</h3>
+      <fieldset className="grid min-w-0 gap-3 sm:grid-cols-2" disabled={!!busy}>
+        <ValidatedLabel className="min-w-0">Quantity received in {data.uom}
+          <ValidatedInput className={input} name="received_quantity" inputMode="decimal" required
+            value={quantity} onChange={event => setQuantity(event.target.value)} pattern="[0-9]{1,12}(\.[0-9]{1,6})?"
+            title="Enter the actual quantity received in this delivery"/>
+        </ValidatedLabel>
+        <ValidatedLabel className="min-w-0">Date received
+          <ValidatedInput className={input} name="arrival_date" type="date" required min={data.dispatch_date} max={data.today} defaultValue={data.today}/>
+        </ValidatedLabel>
+        <ValidatedLabel className="min-w-0">Package condition
+          <ValidatedSelect className={input} name="packages_condition" defaultValue="intact">
+            <option value="intact">Intact</option><option value="minor_damage">Minor damage</option>
+            <option value="quarantine">Quarantine</option><option value="not_checked">Not checked</option>
+          </ValidatedSelect>
+        </ValidatedLabel>
+        <ValidatedLabel className="min-w-0">Number of cartons or packages (optional)
+          <ValidatedInput className={input} name="packages_received" type="number" inputMode="numeric" min={0} step={1}/>
+        </ValidatedLabel>
+        <ValidatedLabel className="min-w-0">Gate entry reference (optional)
+          <ValidatedInput className={input} name="gate_entry_ref" maxLength={200}/>
+        </ValidatedLabel>
+        <ValidatedLabel className="min-w-0">Notes (optional)
+          <ValidatedTextarea className={input} name="notes" maxLength={4000} rows={2}/>
+        </ValidatedLabel>
+      </fieldset>
+
+      <div className="space-y-2">
+        <ValidatedLabel className="inline-flex min-h-12 cursor-pointer items-center rounded-lg border px-4 font-semibold focus-within:outline focus-within:outline-2">
+          Take proof photo
+          <ValidatedInput type="file" aria-describedby="receipt-proof-help" className="sr-only" accept="image/*" capture="environment"
+            disabled={!!busy || capturing || photos.length >= 5}
+            onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; void capture(file); }}/>
+        </ValidatedLabel>
+        <p className="text-sm" id="receipt-proof-help">Allow location access. Each delivery needs at least one photo with a device location.</p>
+        {fixStatus && <p role="status" className="text-sm">{fixStatus}</p>}
+        {photos.length > 0 && <ul className="space-y-2">{photos.map(({ file, location }, index) => <li key={index} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span className="min-w-0 break-all">{file.name} · Location recorded (±{Math.round(location.accuracy)} m)</span>
+          <button type="button" className="min-h-11 underline" disabled={!!busy || capturing} aria-label={`Remove photo ${index+1}`}
+            onClick={() => setPhotos(prior => prior.filter((_, selected) => selected !== index))}>Remove</button>
+        </li>)}</ul>}
+      </div>
+      <button type="submit" className={primary} disabled={!!busy || capturing}>{busy === "delivery" ? "Saving…" : markingDone ? "Done" : "Save partial delivery"}</button>
+    </ValidatedForm>}
+
+    {!!data?.deliveries.length && <section className="space-y-3" aria-label="Recorded deliveries">
+      <h3 className="font-semibold">Recorded deliveries</h3>
+      {data.deliveries.map((delivery,index) => <article key={index} className="space-y-2 rounded-xl border p-4">
+        <p className="font-semibold">{delivery.quantity} {data.uom} · {dayLabel(delivery.arrival_date)}</p>
+        <p className="text-sm">Recorded by <UserIdentity id={delivery.actor_id} name="Site receiver"/> · {localTime(delivery.recorded_at)}</p>
+        <ul className="space-y-2">{delivery.photos.map(photo => <li key={photo.id} className="text-sm">
+          <a className="break-all font-semibold underline" href={`${url}/photos/${photo.id}`}>{photo.name}</a>
+          <p>{photo.latitude.toFixed(5)}, {photo.longitude.toFixed(5)} · ±{Math.round(photo.accuracy)} m · {localTime(photo.located_at)}</p>
+        </li>)}</ul>
+      </article>)}
+    </section>}
+
+    {data && (data.can_upload_warranty || data.warranties.length > 0) && <section className="space-y-3 rounded-xl border p-4">
+      <h3 className="font-semibold">Warranty &amp; Supporting Documents</h3>
+      {data.warranties.length > 0 && <ul className="space-y-2 text-sm">{data.warranties.map(({file, uploaded_at}) => <li key={file.id}>
+        <a className="break-all font-semibold underline" href={`${url}/warranty/${file.id}`}>{file.name}</a> · {localTime(uploaded_at)}
+      </li>)}</ul>}
+      {data.can_upload_warranty && <ValidatedForm onSubmit={uploadWarranty} className="space-y-3">
+        <ValidatedLabel>Choose warranty or supporting document
+          <ValidatedInput className={input} name="file" type="file" required accept=".pdf,.png,.jpg,.jpeg" disabled={!!busy}/>
+        </ValidatedLabel>
+        <button type="submit" className={secondary} disabled={!!busy}>{busy === "warranty" ? "Uploading…" : "Upload warranty document"}</button>
+      </ValidatedForm>}
+    </section>}
+  </section>;
 }

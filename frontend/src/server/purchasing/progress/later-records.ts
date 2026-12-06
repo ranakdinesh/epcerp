@@ -22,6 +22,7 @@ async function owned<S extends Source, T extends Record<S>>(db: DB, p: string, i
     source: (db: DB, p: string, id: string) => Promise<S>;
     guard: (s: S) => void;
     pending: (r: T) => boolean;
+    pendingDetails?: (r: T) => string;
     complete: (r: T, s: S) => unknown;
     details: (r: T) => string;
     obsolete?: string;
@@ -36,8 +37,10 @@ catch (e) {
     if (!(e instanceof AppError))
         throw e;
     return { ...out, state: 'blocked', details: c.obsolete ?? 'Recorded evidence does not match current upstream records' };
-} if (c.pending(r))
-    return out; try {
+} if (c.pending(r)) {
+    const details = c.pendingDetails?.(r);
+    return details ? { ...out, state: 'in_progress', details } : out;
+} try {
     c.complete(r, s);
 }
 catch (e) {
@@ -69,7 +72,7 @@ import { guard as accountsGuard, accepted as accountsFinal } from '../accounts-a
 export const reports = (db: DB, p: string, id: string) => owned(db, p, id, { number: 13, get: reportsStore.get, source: reportsSource, guard: reportsGuard, pending: r => r.report.status === 'pending', complete: reportsFinal, details: r => r.report.irn_number, obsolete: 'Report evidence does not match the current cleared inspection', incomplete: 'Stored IR / IRN issuance evidence is incomplete' });
 export const clearance = (db: DB, p: string, id: string) => owned(db, p, id, { number: 15, get: clearanceStore.get, source: clearanceSource, guard: clearanceGuard, pending: r => r.clearance.status === 'pending', complete: clearanceFinal, details: r => r.clearance.mdcc_ref });
 export const dispatch = (db: DB, p: string, id: string) => owned(db, p, id, { number: 16, get: dispatchStore.get, source: dispatchSource, guard: dispatchGuard, pending: r => r.dispatch.status === 'pending', complete: dispatchFinal, details: r => r.dispatch.lr_number });
-export const receipts = (db: DB, p: string, id: string) => owned(db, p, id, { number: 17, get: receiptsStore.get, source: receiptsSource, guard: receiptsGuard, pending: r => r.receipt.status === 'pending' || r.receipt.status === 'in_transit', complete: receiptsFinal, details: r => r.receipt.arrival_date });
+export const receipts = (db: DB, p: string, id: string) => owned(db, p, id, { number: 17, get: receiptsStore.get, source: receiptsSource, guard: receiptsGuard, pending: r => r.receipt.status === 'pending' || r.receipt.status === 'in_transit', pendingDetails: r => r.deliveries?.length ? 'Partial site delivery recorded' : '', complete: receiptsFinal, details: r => r.receipt.arrival_date });
 const grnBase = (db: DB, p: string, id: string) => owned(db, p, id, { number: 18, get: grnsStore.get, source: grnsSource, guard: grnsGuard, pending: r => r.grn.status === 'pending', complete: grnsFinal, details: r => r.grn.grn_number });
 export const engineer = (db: DB, p: string, id: string) => owned(db, p, id, { number: 19, get: engineerStore.get, source: engineerSource, guard: engineerGuard, pending: r => r.confirmation.status === 'pending', complete: engineerFinal, details: r => r.confirmation.engineer_name });
 export const accounts = (db: DB, p: string, id: string) => owned(db, p, id, { number: 20, get: accountsStore.get, source: accountsSource, guard: accountsGuard, pending: r => r.acceptance.status === 'pending', complete: accountsFinal, details: r => r.acceptance.officer_name });

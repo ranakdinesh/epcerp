@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
+import sharp from 'sharp';
 import { execFileSync,fork } from 'node:child_process';
 import { initializeAuth } from '../../src/server/auth/bootstrap';
 import { login } from '../../src/server/auth/sessions';
@@ -339,7 +340,35 @@ test('purchasing foundation and BO preserve original Go records and guards',{ski
                     const revised = await dispatch.execute(manager.token,project,packageID,{version:2,action:'revise',reason:'Synthetic dispatch correction'});
                     assert.equal(revised.record?.lr_docket,undefined);
                     await issue(3);
-                    const receiptPath='/projects/'+project+'/purchase-workflow/'+packageID+'/site-receipt',compareReceipt=async()=>{const native=await siteReceipts.workspace(manager.token,project,packageID),go=oracle(manager.id,'GET',receiptPath);assert.equal(go.status,200,JSON.stringify(go));assert.deepEqual(native,go.body);return native;};await compareReceipt();const receipt={status:'pending',arrival_date:'',receiving_officer:'',packages_received:0,packages_condition:'',transit_damage_notes:'',gate_entry_ref:''};let r=await siteReceipts.execute(manager.token,project,packageID,{version:0,action:'record',reason:'Synthetic expected receipt',receipt});assert.equal(r.record!.receipt.packages_condition,'not_checked');await compareReceipt();r=await siteReceipts.execute(manager.token,project,packageID,{version:1,action:'record',reason:'Synthetic in transit',receipt:{...receipt,status:'in_transit'}});const delivered={...receipt,status:'delivered_at_site',arrival_date:date,receiving_officer:'Synthetic officer',packages_received:1,packages_condition:'intact',gate_entry_ref:'Synthetic gate entry'};await rejected(siteReceipts.execute(manager.token,project,packageID,{version:2,action:'record',reason:'Receipt cannot precede dispatch',receipt:{...delivered,arrival_date:'2000-01-01'}}),422);r=await siteReceipts.execute(manager.token,project,packageID,{version:2,action:'record',reason:'Synthetic physical receipt',receipt:delivered});await compareReceipt();assert.equal((await transaction(db=>siteReceipts.deliveredFact(db,project,packageID))).receipt.packages_received,1);await rejected(siteReceipts.execute(manager.token,project,packageID,{version:3,action:'record',reason:'Delivered receipt immutable',receipt:delivered}),409);
+                    const receiptPath = '/projects/'+project+'/purchase-workflow/'+packageID+'/site-receipt';
+                    const compareReceipt = async () => {
+                        const native = await siteReceipts.workspace(manager.token,project,packageID), go = oracle(manager.id,'GET',receiptPath);
+                        assert.equal(go.status,200,JSON.stringify(go));
+                        assert.deepEqual(native,go.body);
+                    };
+                    await compareReceipt();
+                    const receipt = {status:'pending',arrival_date:'',receiving_officer:'',packages_received:0,
+                        packages_condition:'',transit_damage_notes:'',gate_entry_ref:''};
+                    const pendingReceipt = await siteReceipts.execute(manager.token,project,packageID,
+                        {version:0,action:'record',reason:'Synthetic expected receipt',receipt});
+                    assert.equal(pendingReceipt.record!.receipt.packages_condition,'not_checked');
+                    await compareReceipt();
+                    await siteReceipts.execute(manager.token,project,packageID,
+                        {version:1,action:'record',reason:'Synthetic in transit',receipt:{...receipt,status:'in_transit'}});
+                    const awaitingResponse = await handlePurchasing(new Request('http://fixture.invalid/api/v1'+receiptPath+'/deliveries',
+                        {headers:{Authorization:'Bearer '+manager.token}}));
+                    assert.equal(awaitingResponse.status,200);
+                    const awaiting = await awaitingResponse.json();
+                    const png = await sharp({create:{width:8,height:8,channels:3,background:'#fff'}}).png().toBuffer();
+                    const command = {version:awaiting.version,dispatch_version:awaiting.dispatch_version,received_quantity:awaiting.remaining,
+                        arrival_date:date,packages_received:1,packages_condition:'intact',gate_entry_ref:'Synthetic gate entry',
+                        locations:[{latitude:31.6,longitude:74.8,accuracy:12,located_at:new Date().toISOString()}]};
+                    const receive = (values: typeof command) => uploadRequest(manager.token, receiptPath+'/deliveries','site.png',
+                        'image/png',png,JSON.stringify(values));
+                    await rejected(receive({...command,arrival_date:'2000-01-01'}),422);
+                    await receive(command);
+                    assert.equal((await transaction(db=>siteReceipts.deliveredFact(db,project,packageID))).receipt.packages_received,1);
+                    await rejected(receive(command),409);
                 });
                 await technicalTest.test('GRN quantities and engineer confirmation bind delivered receipt and immutable revisions',async()=>{
                     const current=await workflow.workspace(manager.token,project,packageID);await workflow.assign(manager.token,project,packageID,{version:current.package.version,reason:'Synthetic receipt closeout',rows:[18,19].map(number=>({number,team:'Synthetic site team',doer_id:manager.id,resolver_id:executive.id,planned_date:'2027-11-30'}))});

@@ -1,3 +1,4 @@
+import type { StageEvidence } from '../core/stage-evidence';
 import type { PackageRecord } from '../core/package-store';
 import type { Source as DispatchSource } from '../dispatch/types';
 export type Source = DispatchSource & {
@@ -17,10 +18,23 @@ export type Receipt = {
     transit_damage_notes: string;
     gate_entry_ref: string;
 };
+export type PhotoLocation = { latitude: number; longitude: number; accuracy: number; located_at: string };
+export type Delivery = {
+    quantity: string;
+    arrival_date: string;
+    packages_received: number;
+    packages_condition: string;
+    notes: string;
+    gate_entry_ref: string;
+    actor_id: string;
+    recorded_at: string;
+    photos: (StageEvidence & PhotoLocation)[];
+};
 export type Record = PackageRecord & {
     revision: number;
     source_snapshot: Source;
     receipt: Receipt;
+    deliveries?: Delivery[];
 };
 export type Command = {
     version: number;
