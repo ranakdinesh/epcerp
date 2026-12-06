@@ -34,7 +34,7 @@ catch {
     return [];
 } for (const [id, n] of expected)
     if (actual.get(id) !== n)
-        return []; return Array.from({ length: 17 }, (_, i) => i + 5).filter(stage => packages.every(p => done(p.evidence.find(f => f.number === stage)?.state ?? ''))); }
+        return []; return Array.from({ length: 18 }, (_, i) => i + 5).filter(stage => packages.every(p => done(p.evidence.find(f => f.number === stage)?.state ?? ''))); }
 export function buildBO(bo: BO, s: Source, today: string): Summary {
     const out: Summary = { bo_id: bo.id, name: bo.name, progress_percent: 0, signal: 'on_track', completion_date: '', issues: [], scope_covered: false, steps: [] }, demands = new Map<string, bigint | null>(), lineIDs = new Set<string>();
     let coverage = bo.lines.length > 0;
@@ -182,7 +182,8 @@ export function registerCompletion(records: RegisterState[]) { const out = { pen
         units += weights[n - 1];
         out.completed.push(n);
     } const client = records.every(r => r.later_completed.includes(21)); if (client)
-    out.completed.push(21); out.percent = percent(units); out.completed.unshift(1); out.next = allQuotes ? (allApprovals ? 'PUR-05' : 'PUR-04') : allIndents ? 'PUR-03' : 'PUR-02'; if (allQuotes && allApprovals) {
+    out.completed.push(21); if (records.every(r => r.later_completed.includes(22)))
+    out.completed.push(22); out.percent = percent(units); out.completed.unshift(1); out.next = allQuotes ? (allApprovals ? 'PUR-05' : 'PUR-04') : allIndents ? 'PUR-03' : 'PUR-02'; if (allQuotes && allApprovals) {
     for (let n = 5; n <= 20; n++) {
         if (!out.completed.includes(n)) {
             out.next = 'PUR-' + String(n).padStart(2, '0');
@@ -192,4 +193,8 @@ export function registerCompletion(records: RegisterState[]) { const out = { pen
             out.next = 'PUR-20';
     }
 } if (out.next === 'PUR-09' && !client)
-    out.next = 'PUR-PO-CLIENT'; return out; }
+    out.next = 'PUR-PO-CLIENT';
+    if (out.next === 'PUR-15' && !out.completed.includes(22))
+        out.next = 'PUR-CLEARANCE-MAIL';
+    return out;
+}

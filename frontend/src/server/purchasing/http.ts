@@ -25,6 +25,7 @@ import * as inspections from './inspections/service';
 import * as inspectionReports from './inspection-reports/service';
 import * as quality from './quality/service';
 import * as supportingDocuments from './quality/support';
+import * as clearanceMail from './clearance-mail/service';
 import * as clientClearance from './client-clearance/service';
 import * as dispatch from './dispatch/service';
 import * as siteReceipts from './site-receipts/service';
@@ -309,6 +310,23 @@ export async function handlePurchasing(request: Request) {
                     return json(await service.workspace(token, p, id));
                 if (m === 'POST')
                     return json(await service.execute(token, p, id, await body(request, stageFields[sub])));
+            }
+            if (sub === 'client-clearance' && parts[5] === 'mail') {
+                if (n === 6 && m === 'GET')
+                    return json(await clearanceMail.workspace(token, p, id));
+                if (n === 7 && m === 'POST') {
+                    const fields = ['version', 'recipient', 'subject'];
+                    if (parts[6] === 'preview')
+                        return json(await clearanceMail.preview(token, p, id, await body(request, [...fields, 'body'])));
+                    if (parts[6] === 'send')
+                        return json(await clearanceMail.send(token, p, id, await body(request, [...fields, 'body', 'preview'])));
+                    if (parts[6] === 'manual')
+                        return json(await clearanceMail.recordManual(token, p, id, await body(request, [...fields, 'sent_date', 'reference', 'confirmed'])));
+                }
+                if (n === 8 && parts[6] === 'files' && m === 'GET') {
+                    const result = await clearanceMail.download(token, p, id, parts[7]);
+                    return binary(result.data, result.file.name, result.file.mime, true);
+                }
             }
             if (sub === 'quality' && parts[5] === 'support') {
                 if (n === 6 && m === 'GET')

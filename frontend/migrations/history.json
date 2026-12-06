@@ -37,5 +37,8 @@
   },
   "000131_dispatch_supporting_documents.up.sql": {
     "sha256": "80648b29acedfa0b239affb1c7c30f0aee7961cb3398746515125fb96e999a0b"
+  },
+  "000132_purchase_dispatch_clearance_mail.up.sql": {
+    "sha256": "28965f91bf685be16cd0cb3b7d6fd2934672465f273617d21fdbf752f8003d3d"
   }
 }
