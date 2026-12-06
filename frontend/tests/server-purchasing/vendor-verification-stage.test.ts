@@ -663,6 +663,71 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             assert.equal(done.can_upload, false);
             await assert.rejects(post(handlePurchasing, fullProjectPath + supportPath, { version: uploaded.version }), { status: 409 });
             if (index === packageIDs.length - 1) assert.ok((await projectProgress()).completed_steps.includes(14));
+            const mailPath = fullProjectPath + clearancePath + '/mail';
+            const blocked = await readPurchase(fullProjectPath + clearancePath);
+            assert.deepEqual(blocked.actions, []);
+            assert.match(blocked.source.blockers.join(' '), /record the client dispatch-clearance email/i);
+            const send = (action: string, payload: object) => post(handlePurchasing, mailPath + '/' + action, payload);
+            const workspace = await readPurchase(mailPath);
+            assert.equal(workspace.ready, true);
+            assert.equal(workspace.mail, null);
+            assert.deepEqual(await download(clearancePath + '/mail/files/' + workspace.files[0].id), pdf);
+            const message = { version: done.version, recipient: 'client@fixture.invalid', subject: workspace.defaults.subject, body: workspace.defaults.body };
+            const manual = { version: done.version, recipient: message.recipient, subject: message.subject, sent_date: date, reference: 'QA sent message' };
+
+            if (groupTotal && index === 1) {
+                const toggles = ['EPCERP_EMAIL_DELIVERY_ENABLED', 'EPCERP_BREVO_API_KEY', 'EPCERP_EMAIL_SENDER_EMAIL'];
+                const old = toggles.map(key => process.env[key]);
+                const original = globalThis.fetch;
+                const messages: Record<string, any>[] = [];
+                try {
+                    Object.assign(process.env, {
+                        EPCERP_EMAIL_DELIVERY_ENABLED: 'true', EPCERP_BREVO_API_KEY: 'fixture-only',
+                        EPCERP_EMAIL_SENDER_EMAIL: 'purchasing@fixture.invalid',
+                    });
+                    globalThis.fetch = async (target, init) => {
+                        if (String(target) !== 'https://api.brevo.com/v3/smtp/email') return original(target, init);
+                        messages.push(JSON.parse(String(init?.body)));
+                        return messages.length === 1
+                            ? Response.json({ code: 'invalid_parameter' }, { status: 400 })
+                            : Response.json({ messageId: 'qa-client-clearance' }, { status: 201 });
+                    };
+                    const preview = await send('preview', message);
+                    assert.equal(preview.recipient, message.recipient);
+                    assert.match(preview.html, /Please review the supporting documents/);
+                    assert.deepEqual(preview.files, workspace.files);
+                    assert.equal(messages.length, 0);
+                    await assert.rejects(send('send', { ...message, subject: 'Edited after preview', preview: preview.id }), { status: 409 });
+                    assert.equal(messages.length, 0);
+                    const payload = { ...message, preview: preview.id };
+                    const rejected = await send('send', payload);
+                    assert.equal(rejected.mail.state, 'rejected');
+                    assert.deepEqual((await readPurchase(fullProjectPath + clearancePath)).actions, []);
+                    const sent = await send('send', payload);
+                    assert.equal(sent.mail.method, 'erp');
+                    assert.equal(sent.mail.sent_date, date);
+                    assert.equal(sent.mail.reference, 'qa-client-clearance');
+                    assert.equal(messages[1].htmlContent, preview.html);
+                    assert.deepEqual(messages[1].to, [{ email: message.recipient }]);
+                    assert.deepEqual(messages[1].attachment, [{ name: 'qa-support.pdf', content: pdf.toString('base64') }]);
+                    await assert.rejects(send('send', payload), { status: 409 });
+                    assert.equal(messages.length, 2);
+                } finally {
+                    globalThis.fetch = original;
+                    toggles.forEach((key, i) => old[i] === undefined ? delete process.env[key] : process.env[key] = old[i]);
+                }
+            } else {
+                const preview = await send('preview', message);
+                assert.equal(preview.subject, message.subject);
+                await assert.rejects(send('manual', { ...manual, sent_date: '2999-01-01' }), /actual send date/);
+                const attempts = await Promise.allSettled([send('manual', manual), send('manual', manual)]);
+                assert.equal(attempts.filter(attempt => attempt.status === 'fulfilled').length, 1);
+                const recorded = await readPurchase(mailPath);
+                assert.equal(recorded.mail.method, 'manual');
+                assert.equal(recorded.mail.sent_date, date);
+                assert.equal(recorded.mail.reference, manual.reference);
+            }
+            if (index === packageIDs.length - 1) assert.ok((await projectProgress()).completed_steps.includes(22));
             await assert.rejects(purchase(clearancePath, { version: 0, action: 'record', clearance }), /clearance certificate/);
             const cleared = await stageEvidence(clearancePath, { version: 0, action: 'record', clearance }, pdf, 'qa-mdcc.pdf', 'application/pdf');
             assert.equal(cleared.record.clearance.status, 'cleared');

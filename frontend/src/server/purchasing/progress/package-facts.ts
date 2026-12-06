@@ -26,6 +26,7 @@ import { store as qualityStore } from '../quality/repository';
 import { source as qualitySource } from '../quality/context';
 import { guard as qualityGuard, readiness, definitions } from '../quality/policy';
 import { sameSource } from '../orders/policy';
+import { currentMail } from '../clearance-mail/repository';
 import * as later from './later-records';
 import type { Evidence } from './types';
 const fact = (number: number, state = 'not_started', details = ''): Evidence => ({ number, state, details });
@@ -220,6 +221,10 @@ export async function packageFacts(db: DB, p: string, id: string, includeClientP
             }
         }
         out.push(f);
+        if (includeClientPO && f.state === 'completed') {
+            const mail = await currentMail(db, q.id, q.version);
+            if (mail?.state === 'sent') out.push(fact(22, 'completed', 'Client dispatch-clearance email recorded'));
+        }
     }
     for (const read of [later.clearance, later.dispatch, later.receipts, later.grns, later.engineer, later.accounts])
         out.push(await read(db, p, id));

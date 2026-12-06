@@ -10,7 +10,7 @@ export const forbidden = () => new PurchaseError(403, 'Current clearance permiss
 export const missing = () => new PurchaseError(404, 'Clearance or current cleared inspection not found');
 export const stale = () => new PurchaseError(409, 'Clearance or inspection evidence changed; retain your draft, reload and review');
 export function guard(s: Source) { if (!s.available || s.blockers.length)
-    invalid('source', 'Complete supporting documents, issued IRN and current package requirements'); for (const v of [s.project_id, s.package_id, s.quality_id, s.report_id, s.order_id, s.inspection_id])
+    invalid('source', s.blockers.includes('Record the client dispatch-clearance email first') ? 'Record the client dispatch-clearance email first' : 'Complete supporting documents, issued IRN and current package requirements'); for (const v of [s.project_id, s.package_id, s.quality_id, s.report_id, s.order_id, s.inspection_id])
     id(v); if (s.quality_version < 1 || s.quality_revision < 1 || s.report_version < 1 || s.report_revision < 1 || s.inspection_version < 1 || s.order_version < 2 || !isoDate(s.issue_date) || !s.ir_number || !s.irn_number || !s.number || !s.supplier_name || !s.description || !s.uom)
     invalid('source', 'Use the current supporting documents and issued IRN'); quantity('source', s.cleared_quantity, true); }
 export function accessGuard(a: Actor, c: Capabilities, write: boolean) { if (!a.active || !a.id)
