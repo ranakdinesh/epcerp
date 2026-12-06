@@ -28,11 +28,11 @@ after(async () => { if (process.env.EPCERP_DATABASE_URL) await pool().end(); });
 
 const workflows = [
     { groupTotal: false, name: 'purchase workflow enforces vendor verification, advance evidence and client inspection clearance' },
-    { groupTotal: true, name: 'a Finance-approved lump sum flows through LOI, client sign-off, PO release and recorded email' },
+    { groupTotal: true, name: 'a Finance-approved lump sum flows through PO release to item-level inspection and IR / IRN uploads' },
 ];
 for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EPCERP_DATABASE_URL }, async () => {
     assert.match(new URL(process.env.EPCERP_DATABASE_URL!).pathname, /^\/epcerp_auth_qa_purchase_/);
-    const sql = pool(), previousStorage = process.env.VTPL_STORAGE_ENDPOINT;
+    const sql = pool(), previousStorage = process.env.VTPL_STORAGE_ENDPOINT, financeID = randomUUID();
     const storage = fork(new URL('./object-fixture.mjs', import.meta.url), [], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
     try {
         const endpoint = await new Promise<number>((resolve, reject) => {
@@ -44,7 +44,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         const password = process.env.VTPL_BOOTSTRAP_SUPERADMIN_PASSWORD!;
         const buyer = (await login('superadmin', password)).access_token;
         const buyerID = (await sql.query("SELECT id FROM auth.users WHERE username='superadmin'")).rows[0].id;
-        const financeID = randomUUID(), financeName = 'qa' + financeID.replaceAll('-', '').slice(0, 16);
+        const financeName = 'qa' + financeID.replaceAll('-', '').slice(0, 16);
         await sql.query("INSERT INTO auth.users(id,username,email,password_hash,is_active,is_superuser) SELECT $1,$2,$3,password_hash,true,true FROM auth.users WHERE id=$4", [financeID, financeName, financeName + '@fixture.invalid', buyerID]);
         const finance = (await login(financeName, password)).access_token;
         await sql.query('INSERT INTO organisation_director_designation(id,user_id,version) VALUES($1,$2,1) ON CONFLICT(slot) DO UPDATE SET user_id=EXCLUDED.user_id,is_active=true,version=organisation_director_designation.version+1', [randomUUID(), buyerID]);
@@ -406,11 +406,12 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         assert.equal(po.order.supplier_verification_at_release, verified.fingerprint);
 
         const acceptancePath = packagePath + '/acceptance';
+        let acceptanceVersion = 0;
         if (groupTotal) {
             const issued = await download(orderPath + '/pdf');
             assert.match(issued.toString('latin1'), /\/Subtype \/Image\b/);
             const response = { status: 'pending', dispatched_date: date, dispatch_reference: 'Synthetic sent email message ID' };
-            const dispatch = await purchase(acceptancePath, { version: 0, action: 'record', response });
+            const dispatch = await purchase(acceptancePath, { version: acceptanceVersion, action: 'record', response });
             assert.equal(dispatch.record.response.dispatched_date, date);
             assert.equal(dispatch.record.response.dispatch_reference, response.dispatch_reference);
             assert.equal(dispatch.source.group_item_count, 2);
@@ -420,11 +421,11 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             assert.deepEqual(reservations, { count: 2, amount: '0.00' });
             const progress = await projectProgress();
             assert.ok(progress.completed_steps.includes(9));
-            return;
+            acceptanceVersion = dispatch.record.version;
         }
         const response = { status: 'accepted', accepted_date: date, signatory_name: 'QA vendor', document_reference: 'QA acknowledgement', remarks: '' };
-        await assert.rejects(purchase(acceptancePath, { version: 0, action: 'record', response }), /dispatch date/);
-        await purchase(acceptancePath, { version: 0, action: 'record', response: {
+        await assert.rejects(purchase(acceptancePath, { version: acceptanceVersion, action: 'record', response }), /dispatch date/);
+        await purchase(acceptancePath, { version: acceptanceVersion, action: 'record', response: {
             ...response, dispatched_date: date, dispatch_reference: 'QA dispatch',
         } });
         const inspectionPath = packagePath + '/inspection';
@@ -501,7 +502,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             assert.equal(messages[1].headers.idempotencyKey, card.id);
             assert.deepEqual(messages[1].to, [{ email: financeName + '@fixture.invalid' }]);
             assert.match(messages[1].subject, /Advance payment request · PO/);
-            assert.match(messages[1].textContent, /Requested amount: INR 2\.36/);
+            assert.ok(messages[1].textContent.includes('Requested amount: INR ' + (groupTotal ? '100.00' : '2.36')));
             assert.match(messages[1].htmlContent, /Review advance request/);
             assert.ok(messages[1].textContent.includes('http://127.0.0.1:9092' + card.link));
             assert.ok(!messages[1].textContent.includes('QA supplier account'));
@@ -522,9 +523,10 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
 
         const stageEvidence = async (path: string, command: object, file: Buffer, name: string, mime: string, token = buyer) => {
             const form = new FormData();
-            form.set('reason', JSON.stringify({ reason, ...command }));
+            const reportUpload = path.includes('/inspection-report/evidence/');
+            form.set('reason', JSON.stringify(reportUpload ? command : { reason, ...command }));
             form.set('file', new Blob([new Uint8Array(file)], { type: mime }), name);
-            const result = await handlePurchasing(new Request('http://fixture.invalid/api/v1/projects/' + project + path + '/evidence', {
+            const result = await handlePurchasing(new Request('http://fixture.invalid/api/v1/projects/' + project + path + (reportUpload ? '' : '/evidence'), {
                 method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form,
             }));
             const body = await result.json();
@@ -566,7 +568,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             assert.equal(confirmation.headers.idempotencyKey, paid.id);
             assert.equal(confirmation.to[0].email, (await sql.query('SELECT email FROM auth.users WHERE id=$1', [buyerID])).rows[0].email);
             assert.match(confirmation.subject, /^Advance payment recorded/);
-            assert.match(confirmation.textContent, /Paid amount: INR 2\.36/);
+            assert.ok(confirmation.textContent.includes('Paid amount: INR ' + (groupTotal ? '100.00' : '2.36')));
             assert.match(confirmation.textContent, /Voucher reference: QA voucher/);
             assert.match(confirmation.textContent, /Payment date:/);
             assert.ok(confirmation.textContent.includes('http://127.0.0.1:9092' + paid.link));
@@ -581,20 +583,55 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         }
 
 
+        const typed = (day: string) => day.split('-').reverse().join('-');
         const scheduled = { ...inspection, status: 'scheduled', call_date: date, call_notice_ref: 'QA vendor call',
-            scheduled_date: date, client_confirmed_date: date, client_confirmation_reference: 'QA client notice',
+            scheduled_date: typed(date), expected_ir_date: typed(due), expected_irn_date: typed(due),
+            client_confirmed_date: date, client_confirmation_reference: 'QA client notice',
             inspection_agency: 'client_consultant', factory_location: 'QA factory' };
-        const passed = { ...scheduled, status: 'cleared', actual_date: date, inspector_name: 'QA inspector',
+        const passed = { ...scheduled, status: 'cleared', actual_date: typed(date), inspector_name: 'QA inspector',
             findings: 'QA inspection passed', no_witness_points_reason: 'QA approved QAP has no mandatory witness points' };
-        await assert.rejects(purchase(inspectionPath, { version: 0, action: 'record', inspection: passed }), /Save the confirmed inspection schedule/);
-        const scheduledRecord = await purchase(inspectionPath, { version: 0, action: 'record', inspection: scheduled });
-        const inspectionResult = await purchase(inspectionPath, { version: scheduledRecord.record.version, action: 'record', inspection: passed });
-        assert.equal(inspectionResult.record.inspection.status, 'cleared');
+        for (const [index, itemPackage] of packageIDs.entries()) {
+            const itemPath = '/purchase-workflow/' + itemPackage;
+            const inspectionPath = itemPath + '/inspection', reportPath = itemPath + '/inspection-report';
+            await assert.rejects(purchase(inspectionPath, { version: 0, action: 'record', inspection: passed }), /Save the confirmed inspection schedule/);
+            await assert.rejects(purchase(inspectionPath, { version: 0, action: 'record',
+                inspection: { ...scheduled, expected_ir_date: '31-02-2030' } }), /expected receipt date/);
+            const scheduledRecord = await purchase(inspectionPath, { version: 0, action: 'record', inspection: scheduled });
+            assert.equal(scheduledRecord.record.inspection.scheduled_date, date);
+            assert.equal(scheduledRecord.record.inspection.expected_ir_date, due);
+            const inspectionResult = await purchase(inspectionPath, { version: scheduledRecord.record.version, action: 'record', inspection: passed });
+            assert.equal(inspectionResult.record.inspection.status, 'cleared');
+            assert.equal(inspectionResult.record.inspection.actual_date, date);
+            assert.equal(inspectionResult.record.source_snapshot.order_id, po.order.id);
+            if (groupTotal)
+                assert.equal(inspectionResult.record.source_snapshot.quantity, po.order.source_snapshot.group_scope.items[index].quantity);
 
-        await purchase(packagePath + '/inspection-report', { version: 0, action: 'record', report: {
-            status: 'issued', ir_number: 'QA IR', irn_number: 'QA IRN', issue_date: date,
-            issuing_authority: 'QA inspector', cleared_quantity: '1', file_name: 'qa-ir.pdf',
-        } });
+            const uploadedIR = await stageEvidence(reportPath + '/evidence/ir', { version: 0 }, pdf, 'qa-ir.pdf', 'application/pdf');
+            const irFile = uploadedIR.record.report.files.ir;
+            assert.ok(irFile.uploaded_at);
+            assert.equal(uploadedIR.record.report.files.irn, undefined);
+            assert.equal(uploadedIR.record.report.expected_ir_date, due);
+            let uploaded = await stageEvidence(reportPath + '/evidence/irn', { version: uploadedIR.record.version }, pdf, 'qa-irn.pdf', 'application/pdf');
+            assert.ok(uploaded.record.report.files.irn.uploaded_at);
+            const report = { status: 'issued', ir_number: 'QA IR', irn_number: 'QA IRN', issue_date: typed(date),
+                issuing_authority: 'QA inspector', cleared_quantity: '1', file_name: 'QA legacy reference' };
+            let issued = await purchase(reportPath, { version: uploaded.record.version, action: 'record', report });
+            assert.equal(issued.record.report.issue_date, date);
+            assert.equal(issued.record.report.files.ir.id, irFile.id);
+            if (!index) {
+                const revised = await purchase(reportPath, { version: issued.record.version, action: 'revise' });
+                assert.equal(revised.record.report.files, undefined);
+                assert.equal(revised.record.report.expected_ir_date, due);
+                assert.deepEqual(await download(reportPath + '/evidence/ir/' + irFile.id), pdf);
+                uploaded = await stageEvidence(reportPath + '/evidence/ir', { version: revised.record.version }, pdf, 'qa-ir-revised.pdf', 'application/pdf');
+                assert.notEqual(uploaded.record.report.files.ir.id, irFile.id);
+                assert.ok(uploaded.record.report.files.ir.uploaded_at);
+                uploaded = await stageEvidence(reportPath + '/evidence/irn', { version: uploaded.record.version }, pdf, 'qa-irn-revised.pdf', 'application/pdf');
+                issued = await purchase(reportPath, { version: uploaded.record.version, action: 'record', report });
+            }
+            assert.equal(issued.record.report.status, 'issued');
+        }
+        if (groupTotal) return;
         const qualityPath = packagePath + '/quality';
         let qualityVersion = 0;
         for (const certificate_code of ['TC', 'TR', 'MTC', 'RTC', 'Warranty']) {
@@ -611,6 +648,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
 
 
     } finally {
+        await sql.query('UPDATE auth.users SET is_active=false WHERE id=$1', [financeID]);
         storage.kill();
         if (previousStorage === undefined)
             delete process.env.VTPL_STORAGE_ENDPOINT;

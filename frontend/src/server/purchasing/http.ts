@@ -309,6 +309,18 @@ export async function handlePurchasing(request: Request) {
                 if (m === 'POST')
                     return json(await service.execute(token, p, id, await body(request, stageFields[sub])));
             }
+            if (sub === 'inspection-report' && parts[5] === 'evidence') {
+                if (n === 7 && m === 'POST') {
+                    const file = await multipart(request, true);
+                    let command: unknown;
+                    try { command = JSON.parse(file.reason); } catch { invalid('body', 'Include the current report version'); }
+                    return json(await inspectionReports.upload(token, p, id, parts[6], command, file));
+                }
+                if (n === 8 && m === 'GET') {
+                    const result = await inspectionReports.download(token, p, id, parts[6], parts[7]);
+                    return binary(result.data, result.file.name, result.file.mime, true);
+                }
+            }
             if (n === 6 && parts[5] === 'evidence' && (sub === 'advances' || sub === 'client-clearance')) {
                 const stage = sub === 'advances' ? advances : clientClearance;
                 if (m === 'GET') {

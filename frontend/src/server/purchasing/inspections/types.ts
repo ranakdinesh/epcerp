@@ -48,6 +48,8 @@ export type Inspection = {
     client_confirmation_reference?: string;
     scheduled_date: string;
     actual_date: string;
+    expected_ir_date?: string;
+    expected_irn_date?: string;
     inspection_agency: string;
     inspector_name: string;
     factory_location: string;
