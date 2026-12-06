@@ -100,3 +100,13 @@ test('an approved project budget does not require individual item allocations',(
  assert.doesNotMatch(html,/Approved budget required/);assert.doesNotMatch(html,/>View project budget</);
  assert.match(html,/Item budgets not set/);assert.match(html,/Not available/);assert.match(html,/Approve selected vendor/);
 });
+
+test('both quotation groups show the same approved lump-sum project budget',()=>{
+ const workspace={can_review:true,version:3,approved_purchase_budget:'500000.00'};
+ for(const [group_id,group_name] of [['group-1','Cables'],['group-2','Lighting']]){
+  const html=render({...attempt,group_id,group_name,budget_revision:1,budget_issue:''},{workspace});
+  assert.match(html,/Budget revision 1 applies to all quotation groups in this project/);
+  assert.match(html,/Covered by project budget/);
+  assert.doesNotMatch(html,/Approved budget required/);
+ }
+});
