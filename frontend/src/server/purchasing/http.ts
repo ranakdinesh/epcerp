@@ -46,7 +46,7 @@ import * as orderFiles from './orders/evidence';
 import * as progress from './progress/service';
 export { ownsPurchasing } from './paths';
 const stageServices = { sourcing, technical, 'purchase-orders': orders, acceptance, advances, inspection: inspections, 'inspection-report': inspectionReports, quality, 'client-clearance': clientClearance, dispatch, 'site-receipt': siteReceipts, grn: grns, 'engineer-confirmation': engineerConfirmations, 'accounts-acceptance': accountsAcceptance };
-const stageFields: Record<string, string[]> = { sourcing: ['version', 'action', 'reason', 'approver_id', 'offer_id', 'supplier_id', 'due_date', 'rfq_terms', 'sent_date', 'channel', 'dispatch_reference', 'quote_reference', 'evidence_reference', 'valid_until', 'pricing_mode', 'unit_price', 'line_total', 'discount', 'tax', 'freight', 'other', 'delivery_days', 'payment_terms', 'warranty', 'compliant', 'compliance_notes', 'approve', 'loi_terms'], technical: ['version', 'action', 'reason', 'document', 'submission', 'approve', 'remarks', 'approval', 'qap_approved', 'conditions_closed'], 'purchase-orders': ['version', 'action', 'reason', 'details', 'submission', 'client_decision'], acceptance: ['version', 'action', 'reason', 'response'], advances: ['version', 'action', 'reason', 'details', 'payment'], inspection: ['version', 'action', 'reason', 'inspection'], 'inspection-report': ['version', 'action', 'reason', 'report'], quality: ['version', 'action', 'reason', 'certificate_code', 'details'], 'client-clearance': ['version', 'action', 'reason', 'clearance'], dispatch: ['version', 'action', 'reason', 'dispatch'], 'site-receipt': ['version', 'action', 'reason', 'receipt'], grn: ['version', 'action', 'reason', 'grn'], 'engineer-confirmation': ['version', 'action', 'reason', 'confirmation'], 'accounts-acceptance': ['version', 'action', 'reason', 'acceptance'] };
+const stageFields: Record<string, string[]> = { sourcing: ['version', 'action', 'reason', 'approver_id', 'offer_id', 'supplier_id', 'due_date', 'rfq_terms', 'sent_date', 'channel', 'dispatch_reference', 'quote_reference', 'evidence_reference', 'valid_until', 'pricing_mode', 'unit_price', 'line_total', 'discount', 'tax', 'freight', 'other', 'delivery_days', 'payment_terms', 'warranty', 'compliant', 'compliance_notes', 'approve', 'loi_terms'], technical: ['version', 'action', 'reason', 'document', 'submission', 'approve', 'remarks', 'approval', 'qap_approved', 'conditions_closed'], 'purchase-orders': ['version', 'action', 'reason', 'details', 'submission', 'client_decision'], acceptance: ['version', 'action', 'reason', 'response'], advances: ['version', 'action', 'reason', 'details', 'payment'], inspection: ['version', 'action', 'reason', 'inspection'], 'inspection-report': ['version', 'action', 'reason', 'report'], quality: ['version', 'action', 'reason', 'certificate_code', 'details'], 'client-clearance': ['version', 'action', 'reason', 'clearance'], dispatch: ['version', 'clearance_version', 'action', 'reason', 'dispatch'], 'site-receipt': ['version', 'action', 'reason', 'receipt'], grn: ['version', 'action', 'reason', 'grn'], 'engineer-confirmation': ['version', 'action', 'reason', 'confirmation'], 'accounts-acceptance': ['version', 'action', 'reason', 'acceptance'] };
 export async function handlePurchasing(request: Request) {
     try {
         const url = new URL(request.url), parts = url.pathname.replace(/^\/api\/v1/, '').split('/').filter(Boolean), m = request.method, q = url.searchParams, token = /^Bearer ([^\s]+)$/i.exec(request.headers.get('authorization') ?? '')?.[1] ?? '', n = parts.length;
@@ -360,6 +360,18 @@ export async function handlePurchasing(request: Request) {
                 }
                 if (n === 8 && m === 'GET') {
                     const result = await inspectionReports.download(token, p, id, parts[6], parts[7]);
+                    return binary(result.data, result.file.name, result.file.mime, true);
+                }
+            }
+            if (sub === 'dispatch' && parts[5] === 'evidence') {
+                if (n === 6 && m === 'POST') {
+                    const file = await multipart(request, true);
+                    let command: unknown;
+                    try { command = JSON.parse(file.reason); } catch { invalid('body', 'Include the current dispatch details'); }
+                    return json(await dispatch.execute(token, p, id, object(command, stageFields.dispatch), file));
+                }
+                if (n === 7 && m === 'GET') {
+                    const result = await dispatch.downloadDocket(token, p, id, parts[6]);
                     return binary(result.data, result.file.name, result.file.mime, true);
                 }
             }

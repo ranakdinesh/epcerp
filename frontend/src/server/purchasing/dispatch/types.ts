@@ -1,3 +1,4 @@
+import type { StageEvidence } from '../core/stage-evidence';
 import type { PackageRecord } from '../core/package-store';
 import type { Source as ClearanceSource } from '../client-clearance/types';
 export type Source = ClearanceSource & {
@@ -25,6 +26,7 @@ export type Record = PackageRecord & {
     revision: number;
     source_snapshot: Source;
     dispatch: Dispatch;
+    lr_docket?: StageEvidence;
 };
 export type Command = {
     version: number;
