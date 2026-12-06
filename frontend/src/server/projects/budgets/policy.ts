@@ -13,8 +13,8 @@ export const emptyAudit = () => ({
 const kinds = new Set(['purchase', 'labour', 'subcontract', 'equipment', 'engineering', 'logistics', 'overheads', 'testing', 'contingency', 'other']);
 export function validate(raw: Data, currency: string, owners: Owner[], items: Item[], previous: Data | null): Data {
     const d = structuredClone(raw);
-    if (d.pricing_mode && d.pricing_mode !== 'unit_rates')
-        invalid('pricing_mode', 'Choose the supported unit-rate budget mode');
+    if (d.pricing_mode && !['unit_rates', 'lump_sum'].includes(d.pricing_mode))
+        invalid('pricing_mode', 'Choose an item-wise or lump-sum purchase budget');
     d.owner_id = id(d.owner_id);
     d.total = format(money(d.total));
     if (d.currency !== currency)
@@ -125,6 +125,8 @@ export function validate(raw: Data, currency: string, owners: Owner[], items: It
         if (committed > amount)
             invalid('amount', 'Subheads and item allocations exceed ' + h.name);
     }
+    if (d.pricing_mode === 'lump_sum' && ![...heads.values()].some(h => h.kind === 'purchase' && h.parent_id === null && money(h.amount) > BigInt(0)))
+        invalid('heads', 'Enter a positive lump-sum purchase allocation');
     if (roots > money(d.total))
         invalid('total', 'Cost heads exceed the project budget');
     return d;
@@ -179,10 +181,15 @@ export function priceItems(previous: Data | null, prices: Price[], sources: Item
     } as Data;
     d.total = format(money(total));
     d.currency = currency;
-    d.pricing_mode = 'unit_rates';
+    // A manually set purchase head remains an envelope when item rates are added.
+    const preservePurchaseHeads = d.pricing_mode === 'lump_sum';
+    if (!preservePurchaseHeads)
+        d.pricing_mode = 'unit_rates';
     const purchase = new Map(d.heads.filter(h => h.is_active && h.kind === 'purchase').map(h => [h.id, h]));
     let root = d.heads.find(h => h.is_active && h.kind === 'purchase' && h.parent_id === null)?.id;
     if (!root) {
+        if (preservePurchaseHeads)
+            invalid('heads', 'Set the lump-sum purchase allocation before entering item rates');
         root = newID();
         const h = {
             ...emptyAudit(), id: root, parent_id: null, name: 'Item purchase', kind: 'purchase', amount: '0.00', owner_id: owner, is_active: true
@@ -228,7 +235,14 @@ export function priceItems(previous: Data | null, prices: Price[], sources: Item
             if (h.parent_id === id)
                 total = add(total, rollup(h.id, path));
         path.delete(id);
-        purchase.get(id)!.amount = format(total);
+        const head = purchase.get(id)!;
+        const existing = money(head.amount);
+        if (preservePurchaseHeads) {
+            if (total > existing)
+                invalid('amount', 'Item budgets exceed ' + head.name + '. Increase its allocation before saving item rates.');
+            return existing;
+        }
+        head.amount = format(total);
         return total;
     };
     for (const h of purchase.values())

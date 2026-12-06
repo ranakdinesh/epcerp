@@ -22,5 +22,8 @@
   },
   "000126_lump_sum_finance_approval.up.sql": {
     "sha256": "c32c5990bb3b1e9f3a01b5b731981456ac9e087f16e89ab22e0ff6c537027b8e"
+  },
+  "000127_lump_sum_purchase_budget.up.sql": {
+    "sha256": "89a3f2e4e084d74eb0e67d9af61f5308249dcc7c1cb85fc140fdd59c062481be"
   }
 }
