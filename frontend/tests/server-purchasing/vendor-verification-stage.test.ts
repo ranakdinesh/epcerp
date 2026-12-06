@@ -732,6 +732,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             const dispatchPath = itemPath + '/dispatch';
             const dispatchBefore = await readPurchase(fullProjectPath + dispatchPath);
             assert.deepEqual(dispatchBefore.actions, []);
+            assert.equal(dispatchBefore.timeline, null);
 
             if (groupTotal && index === 1) {
                 // Legacy certificate records remain valid and readable from the simplified workspace.
@@ -778,9 +779,43 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             assert.equal(dispatchAfter.source.available, true);
             assert.equal(dispatchAfter.source.clearance_date, date);
             assert.ok(dispatchAfter.actions.includes('record'));
-            const recordedDispatch = await purchase(dispatchPath, { version: 0, action: 'record',
-                dispatch: { status: 'dispatched', dispatch_date: date, transporter_name: 'QA transport', lr_number: 'QA LR' } });
+            const receipt = await readPurchase(receiptPath);
+            const start = indiaDate(new Date(receipt.completed.at));
+            const deadline = new Date(Date.parse(start + 'T00:00:00Z') + 7 * 86_400_000).toISOString().slice(0, 10);
+            assert.deepEqual(dispatchAfter.timeline, {
+                start_date: start, due_date: deadline, days_elapsed: 0, days_remaining: 7, days_late: 0, status: 'pending',
+            });
+            const command = { version: 0, clearance_version: dispatchAfter.source.clearance_version, action: 'record',
+                dispatch: { status: 'dispatched', dispatch_date: date, transporter_name: 'QA transport', lr_number: 'QA LR',
+                    file_name: 'A typed reference cannot satisfy the LR Docket upload' } };
+            await assert.rejects(purchase(dispatchPath, command), /upload the LR Docket/i);
+            assert.equal((await readPurchase(fullProjectPath + dispatchPath)).record, null);
+
+            let recordedDispatch;
+            if (index === 0) {
+                const pending = await stageEvidence(dispatchPath,
+                    { ...command, dispatch: { ...command.dispatch, status: 'pending' } }, pdf, 'lr-docket.pdf', 'application/pdf');
+                assert.equal(pending.timeline.status, 'pending');
+                assert.ok(pending.record.lr_docket.id);
+                recordedDispatch = await purchase(dispatchPath, { ...command, version: pending.record.version });
+            } else {
+                recordedDispatch = await stageEvidence(dispatchPath, command, pdf, 'lr-docket.pdf', 'application/pdf');
+            }
             assert.equal(recordedDispatch.record.dispatch.status, 'dispatched');
+            assert.equal(recordedDispatch.timeline.status, 'done');
+            assert.equal(recordedDispatch.timeline.due_date, deadline);
+            const evidencePath = dispatchPath + '/evidence/' + recordedDispatch.record.lr_docket.id;
+            assert.deepEqual(await download(evidencePath), pdf);
+
+            if (!groupTotal) {
+                const revision = await purchase(dispatchPath, { version: recordedDispatch.record.version, action: 'revise' });
+                assert.equal(revision.record.lr_docket, undefined);
+                assert.equal(revision.timeline.status, 'pending');
+                assert.equal(revision.timeline.due_date, deadline);
+                assert.deepEqual(await download(evidencePath), pdf);
+                await assert.rejects(purchase(dispatchPath, { ...command, version: revision.record.version }), /upload the LR Docket/i);
+                await stageEvidence(dispatchPath, { ...command, version: revision.record.version }, pdf, 'lr-docket-revised.pdf', 'application/pdf');
+            }
             if (index === packageIDs.length - 1) assert.ok((await projectProgress()).completed_steps.includes(15));
         }
 
