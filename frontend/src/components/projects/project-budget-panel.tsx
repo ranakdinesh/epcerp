@@ -24,7 +24,7 @@ export function ProjectBudgetPanel({ projectId,onSaved }: { projectId: string;on
   const [ws, setWs] = useState<Workspace | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false), [reload, setReload] = useState(0);
   const [showItems, setShowItems] = useState(false), [rates, setRates] = useState<Record<string, string>>({});
   const priceFormID=useId();
-  const [editDraft,setEditDraft]=useState<"all"|"purchase"|"items"|null>(null),[notice,setNotice]=useState("");
+  const [editDraft,setEditDraft]=useState<"all"|"purchase"|null>(null),[notice,setNotice]=useState("");
   const [action, setAction] = useState<"approve" | "revise" | null>(null);
   const url = `/api/projects/${projectId}/budget`;
   useEffect(() => {
@@ -109,9 +109,9 @@ export function ProjectBudgetPanel({ projectId,onSaved }: { projectId: string;on
       {editable && <button type="button" className={button} disabled={busy} onClick={() => { setError(""); setEditDraft("purchase"); }}>Set lump-sum purchase budget</button>}
       <button type="button" className={button} disabled={busy} onClick={() => {
         setError("");
-        if (editable && !canPrice) setEditDraft("items");
+        if (editable && !canPrice) setEditDraft("all");
         else { setRates({}); setShowItems(true); }
-      }}>{canPrice ? "Enter item unit prices" : editable ? "Set ceiling for item budgets" : "View purchase item budgets"}</button>
+      }}>{canPrice ? "Enter item unit prices" : editable ? "Set budget ceiling" : "View purchase item budgets"}</button>
     </div>} />
     {otherHeads.length > 0 && <DataGrid label="Other process budget allocations" rows={otherHeads} columns={[{ key: "name", label: "Other process", value: head => head.name }, { key: "amount", label: "Allocated budget", value: head => moneyText(decimalUnits(head.amount, 2) ?? BigInt(0), currency) }]} />}
     {showItems && <RecordDrawer wide extraWide title="Item-wise purchase budgets" footer={<div className="space-y-3"><div role="status" aria-live="polite" className="grid grid-cols-2 gap-3 lg:grid-cols-4">{metric("Budget cost ceiling", main)}{metric("Projected purchase allocation", projectedPurchase)}{metric("Other process allocations", other)}{metric("Remaining budget", remaining)}</div><div className="flex justify-end gap-2"><button type="button" className={button} disabled={busy} onClick={()=>setShowItems(false)}>Cancel</button>{canPrice&&<button form={priceFormID} className="min-h-11 rounded-xl bg-blue-700 px-5 py-2 font-semibold text-white disabled:opacity-50" disabled={busy||(remaining!==null&&remaining<BigInt(0))||exceedsPurchaseHead||rows.length===0||pendingQuantities}>{busy?"Saving…":"Save item budgets"}</button>}</div></div>} onClose={() => { if (!busy) setShowItems(false); }}>
@@ -140,11 +140,7 @@ export function ProjectBudgetPanel({ projectId,onSaved }: { projectId: string;on
       </ValidatedForm>
     </RecordDrawer>}
     {action && <RecordDrawer centered title={action === "approve" ? "Approve budget" : "Start budget revision"} onClose={() => { if (!busy) setAction(null); }}><ValidatedForm className="space-y-4" onSubmit={async event => { event.preventDefault(); if (await command({ action, reason: String(new FormData(event.currentTarget).get("reason")) }, event.currentTarget)) setAction(null); }}><p>{action === "approve" ? "Approve this saved budget as the financial baseline. Delegated approval is final and records a mandatory Director notification." : "The previous approved budget remains effective while you price this revision."}</p>{error && <p role="alert" className="text-red-800">{error}</p>}<ValidatedLabel required>Reason<ValidatedInput required name="reason" maxLength={2000} className={input} /></ValidatedLabel><button className={button} disabled={busy}>Confirm {action}</button></ValidatedForm></RecordDrawer>}
-    {editDraft&&<BudgetDraftEditor initial={ws.record?.data ?? {total:ws.project.contract_value ?? "",currency,owner_id:ws.owners[0]?.id ?? "",notes:"",heads:[],allocations:[]}} owners={ws.owners} error={error} purchaseMode={editDraft==="purchase"} contractValue={ws.project.contract_value} onClose={()=>setEditDraft(null)} onReload={()=>{setEditDraft(null);setWs(null);setError("");setReload(v=>v+1)}} onSave={async(data,reason,form)=>{
-      const saved=await command({action:"save",data,reason},form);
-      if(saved&&editDraft==="items"){setRates({});setShowItems(true);}
-      return saved;
-    }}/>}
+    {editDraft&&<BudgetDraftEditor initial={ws.record?.data ?? {total:ws.project.contract_value ?? "",currency,owner_id:ws.owners[0]?.id ?? "",notes:"",heads:[],allocations:[]}} owners={ws.owners} error={error} purchaseMode={editDraft==="purchase"} contractValue={ws.project.contract_value} onClose={()=>setEditDraft(null)} onReload={()=>{setEditDraft(null);setWs(null);setError("");setReload(v=>v+1)}} onSave={(data,reason,form)=>command({action:"save",data,reason},form)}/>}
     <details className="rounded-xl border bg-white p-4"><summary className="cursor-pointer font-semibold">Budget change history ({ws.history.length})</summary>{ws.history.map(entry=><article key={entry.id} className="mt-3 border-t pt-3 text-sm"><div className="flex flex-wrap items-center gap-2"><UserIdentity id={entry.created_by_id} name={ws.owners.find(o=>o.id===entry.created_by_id)?.name ?? entry.created_by_id}/><span>{new Date(entry.created_at).toLocaleString()} · {entry.action}</span></div><p>{entry.reason}</p><details className="mt-2"><summary>View before and after</summary><div className="grid gap-3 md:grid-cols-2"><div><h4 className="font-semibold">Before</h4><pre className="max-h-80 overflow-auto rounded border p-2 text-xs">{JSON.stringify(entry.before,null,2)}</pre></div><div><h4 className="font-semibold">After</h4><pre className="max-h-80 overflow-auto rounded border p-2 text-xs">{JSON.stringify(entry.after,null,2)}</pre></div></div></details></article>)}</details>
   </section>;
 }
