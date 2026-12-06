@@ -67,6 +67,20 @@ test('an unallocated multi-item quotation can be compared and approved at the ve
     const approved = decide(submitted, ids.map(line_id => ({ line_id, decision: 'accept', comment: '' })));
     assert.equal(approved.state, 'approved');
     assert.equal(approved.total, '500000.00');
+
+    const sharedBudget = { revision: 2, currency: 'INR', decision_id: 'shared-budget',
+        purchase_total: '900000.00', allocations: [] };
+    const lighting = { ...offer, key: 'lighting:1', group_id: 'lighting-group', group_name: 'Lighting',
+        total: '350000.00', lines: [{ ...offer.lines[0], line_id: 'light' }] };
+    for (const [group, bo_id] of [[offer, 'bo'], [lighting, 'another-bo']] as const) {
+        const draft = snapshot(group, { ...source, bo_id, budget: sharedBudget });
+        assert.equal(draft.budget_revision, 2);
+        assert.equal(draft.budget_issue, undefined);
+        assert.ok(draft.lines.every(line => line.budget === undefined));
+        assert.equal(decide(draft, group.lines.map(line => ({
+            line_id: line.line_id, decision: 'accept', comment: ''
+        }))).total, group.total);
+    }
 });
 
 test('vendor dispatch gates pricing and a sole Superadmin can submit and approve the resulting shortlist', {
