@@ -1,4 +1,7 @@
 import type { PackageRecord } from '../core/package-store';
+import type { StageEvidence } from '../core/stage-evidence';
+export type SupportFile = StageEvidence & { uploaded_at: string };
+export type SupportingDocuments = { files: SupportFile[]; done_at: string | null; done_by_id: string };
 export type Source = {
     project_id: string;
     package_id: string;
@@ -42,6 +45,7 @@ export type Record = PackageRecord & {
     revision: number;
     source_snapshot: Source;
     certificates: Certificate[];
+    supporting_documents?: SupportingDocuments;
 };
 export type Command = {
     version: number;

@@ -34,5 +34,8 @@
   },
   "000130_purchase_group_item_inspections.up.sql": {
     "sha256": "d2b636055f11bcad6f36f6804bb2b27c389cba497b1873c47185511ce74d7577"
+  },
+  "000131_dispatch_supporting_documents.up.sql": {
+    "sha256": "80648b29acedfa0b239affb1c7c30f0aee7961cb3398746515125fb96e999a0b"
   }
 }

@@ -208,7 +208,8 @@ export async function packageFacts(db: DB, p: string, id: string, includeClientP
         else {
             const ready = readiness(q, s, indiaDate(new Date()));
             if (ready.ready)
-                f = fact(14, 'completed', 'All required certificates are verified and valid');
+                f = fact(14, 'completed', q.supporting_documents ? 'Supporting documents marked Done' : 'All required certificates are verified and valid');
+            else if (q.supporting_documents) f = fact(14, 'in_progress', ready.blockers.join('; '));
             else {
                 f.details = ready.blockers.join('; ');
                 const codes = q.certificates.map(c => c.code), flags = q.certificates.filter(c => c.verified).length;

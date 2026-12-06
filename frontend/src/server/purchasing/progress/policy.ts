@@ -3,7 +3,7 @@ import { quantity as decimal } from '../core/decimal';
 import { indiaDate } from '../../personal-tasks/validation';
 import type { Source, BO, Stage, Summary, Line, Package } from './types';
 export const weights = [25, 25, 30, 10, 20, 25, 15, 50, 20, 10, 20, 240, 20, 10, 10, 10, 50, 10, 5, 5];
-export const titles = ['BO item list', 'Purchase indent', 'Receive vendor quotations', 'Price comparison', 'Vendor onboarding & LOI', 'Technical documents', 'Submit to project team', 'Client technical approval', 'Purchase order release', 'Vendor PO acceptance', 'Advance payment request', 'Material inspection', 'Inspection report / release', 'Quality certificates', 'Client dispatch clearance', 'Material dispatch', 'Receipt at site', 'GRN / warranty', 'Project engineer confirmation', 'Accounts acceptance'];
+export const titles = ['BO item list', 'Purchase indent', 'Receive vendor quotations', 'Price comparison', 'Vendor onboarding & LOI', 'Technical documents', 'Submit to project team', 'Client technical approval', 'Purchase order release', 'Vendor PO acceptance', 'Advance payment request', 'Material inspection', 'Inspection report / release', 'Supporting Documents for Dispatch Clearance', 'Client dispatch clearance', 'Material dispatch', 'Receipt at site', 'GRN / warranty', 'Project engineer confirmation', 'Accounts acceptance'];
 export const done = (state: string) => ['completed', 'not_applicable'].includes(state);
 export const percent = (units: number) => Math.floor((units * 10000 + 305) / 610) / 100;
 function date(s: string) { if (!isoDate(s))

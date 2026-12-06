@@ -523,7 +523,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
 
         const stageEvidence = async (path: string, command: object, file: Buffer, name: string, mime: string, token = buyer) => {
             const form = new FormData();
-            const reportUpload = path.includes('/inspection-report/evidence/');
+            const reportUpload = path.includes('/inspection-report/evidence/') || path.endsWith('/quality/support/upload');
             form.set('reason', JSON.stringify(reportUpload ? command : { reason, ...command }));
             form.set('file', new Blob([new Uint8Array(file)], { type: mime }), name);
             const result = await handlePurchasing(new Request('http://fixture.invalid/api/v1/projects/' + project + path + (reportUpload ? '' : '/evidence'), {
@@ -631,20 +631,43 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             }
             assert.equal(issued.record.report.status, 'issued');
         }
-        if (groupTotal) return;
-        const qualityPath = packagePath + '/quality';
-        let qualityVersion = 0;
-        for (const certificate_code of ['TC', 'TR', 'MTC', 'RTC', 'Warranty']) {
-            const recorded = await purchase(qualityPath, { version: qualityVersion, action: 'record', certificate_code,
-                details: { cert_number: 'QA ' + certificate_code, issued_by: 'QA laboratory', valid_until: due, file_name: 'qa-quality.pdf' } });
-            const checked = await purchase(qualityPath, { version: recorded.record.version, action: 'verify', certificate_code }, finance);
-            qualityVersion = checked.record.version;
+        for (const [index, itemPackage] of packageIDs.entries()) {
+            const itemPath = '/purchase-workflow/' + itemPackage;
+            const qualityPath = itemPath + '/quality', supportPath = qualityPath + '/support';
+            const clearancePath = itemPath + '/client-clearance';
+            const clearance = { status: 'cleared', mdcc_ref: 'QA MDCC', clearance_date: date, cleared_by_authority: 'QA client', remarks: '', file_name: 'qa-mdcc.pdf' };
+            let expectedVersion = 0;
+            if (!groupTotal) {
+                // Existing certificates stay available as references after switching to the attachment flow.
+                const legacy = await purchase(qualityPath, { version: 0, action: 'record', certificate_code: 'TC',
+                    details: { cert_number: 'QA TC', issued_by: 'QA laboratory', valid_until: due, file_name: 'qa-quality.pdf' } });
+                expectedVersion = legacy.record.version;
+            }
+            const before = await readPurchase(fullProjectPath + supportPath);
+            assert.equal(before.done, false);
+            assert.equal(before.can_complete, false);
+            assert.equal(before.version, expectedVersion);
+            await assert.rejects(post(handlePurchasing, fullProjectPath + supportPath, { version: expectedVersion }), /Upload at least one/);
+            const uploaded = await stageEvidence(supportPath + '/upload', { version: expectedVersion }, pdf, 'qa-support.pdf', 'application/pdf');
+            assert.equal(uploaded.done, false);
+            assert.equal(uploaded.can_complete, true);
+            assert.equal(uploaded.files.length, 1);
+            if (!groupTotal) assert.equal(uploaded.existing_references[0].file_name, 'qa-quality.pdf');
+            assert.deepEqual(await download(supportPath + '/files/' + uploaded.files[0].id), pdf);
+            const beforeClearance = await readPurchase(fullProjectPath + clearancePath);
+            assert.equal(beforeClearance.source.available, false);
+            assert.match(beforeClearance.source.blockers.join(' '), /supporting documents/i);
+            const done = await post(handlePurchasing, fullProjectPath + supportPath, { version: uploaded.version });
+            assert.equal(done.done, true);
+            assert.ok(done.done_at);
+            assert.equal(done.can_upload, false);
+            await assert.rejects(post(handlePurchasing, fullProjectPath + supportPath, { version: uploaded.version }), { status: 409 });
+            if (index === packageIDs.length - 1) assert.ok((await projectProgress()).completed_steps.includes(14));
+            await assert.rejects(purchase(clearancePath, { version: 0, action: 'record', clearance }), /clearance certificate/);
+            const cleared = await stageEvidence(clearancePath, { version: 0, action: 'record', clearance }, pdf, 'qa-mdcc.pdf', 'application/pdf');
+            assert.equal(cleared.record.clearance.status, 'cleared');
         }
-        const clearancePath = packagePath + '/client-clearance';
-        const clearance = { status: 'cleared', mdcc_ref: 'QA MDCC', clearance_date: date, cleared_by_authority: 'QA client', remarks: '', file_name: 'qa-mdcc.pdf' };
-        await assert.rejects(purchase(clearancePath, { version: 0, action: 'record', clearance }), /clearance certificate/);
-        const cleared = await stageEvidence(clearancePath, { version: 0, action: 'record', clearance }, pdf, 'qa-mdcc.pdf', 'application/pdf');
-        assert.equal(cleared.record.clearance.status, 'cleared');
+
 
 
     } finally {

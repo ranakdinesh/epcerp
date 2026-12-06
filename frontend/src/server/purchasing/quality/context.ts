@@ -11,7 +11,7 @@ export const actor = (db: DB, token: string) => requireAnyPermission(db, token, 
 export async function access(db: DB, a: Actor, p: string, id: string) { const c = await stageAccess(db, a, p, id, 'projects.purchase_quality', 14); return { ...c, verify: c.read && a.allows('projects.purchase_quality.verify') }; }
 export async function source(db: DB, p: string, id: string): Promise<Source> { const { record, current } = await inspect(db, p, id), out: Source = { project_id: p, package_id: id, report_id: '', report_version: 0, report_revision: 0, ir_number: '', irn_number: '', issue_date: '', cleared_quantity: '', uom: '', order_id: '', order_version: 0, number: '', supplier_name: '', description: '', inspection_id: '', inspection_version: 0, available: current.project_available && current.eligible, blockers: [...current.blockers] }; for (const step of record.steps)
     if (step.number === 14 && step.state === 'blocked')
-        out.blockers.push('Quality certificates have an unresolved blocker'); let actual; try {
+        out.blockers.push('Supporting documents have an unresolved blocker'); let actual; try {
     actual = await issuedFact(db, p, id);
 }
 catch (e) {
