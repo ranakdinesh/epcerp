@@ -46,6 +46,7 @@ export type ApprovalQuote = {
 };
 export type Budget = {
     revision: number;
+    purchase_total?: string | null;
     currency: string;
     decision_id: string;
     allocations: {

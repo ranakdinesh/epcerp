@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { money, format, qty, lineBudget, add, maximum } from '../../src/server/projects/budgets/money';
 import { parse, command } from '../../src/server/projects/budgets/input';
-import { validate, emptyAudit } from '../../src/server/projects/budgets/policy';
-import type { Data } from '../../src/server/projects/budgets/types';
+import { validate, emptyAudit, priceItems, report } from '../../src/server/projects/budgets/policy';
+import type { Data, Item } from '../../src/server/projects/budgets/types';
 import { BudgetError } from '../../src/server/projects/budgets/validation';
 test('budget amounts and quantity products preserve paise beyond safe integers', () => {
     assert.equal(format(money('99999999999999.99')), '99999999999999.99');
@@ -57,4 +57,26 @@ test('budget hierarchy permits six levels and rejects cycles, excessive depth an
     const mixed = structuredClone(d);
     mixed.heads[1].kind = 'labour';
     assert.throws(() => validate(mixed, 'INR', owners, [], null), BudgetError);
+});
+
+test('lump-sum purchase envelope is valid alone and caps optional item pricing', () => {
+    const owner = randomUUID(), head = randomUUID();
+    const d: Data = {
+        total: '600000.00', currency: 'INR', owner_id: owner, notes: '', pricing_mode: 'lump_sum',
+        heads: [{ ...emptyAudit(), id: head, name: 'Purchasing', parent_id: null, kind: 'purchase',
+            amount: '550000.00', owner_id: owner, is_active: true }],
+        allocations: [],
+    };
+    const owners = [{ id: owner, name: 'Budget owner' }];
+    assert.equal(report(validate(d, 'INR', owners, [], null)).purchase_total, '550000.00');
+    const item: Item = {
+        bo_id: randomUUID(), line_id: randomUUID(), bo_version: 1, bo_name: 'BO 1',
+        quantity: '2', sku: 'SKU', description: 'Cable', uom: 'm', manufacturer: '',
+        item_id: randomUUID(), item_snapshot: { sku: 'SKU', description: 'Cable', uom: 'm', manufacturer: '' },
+    };
+    const prices = [{ bo_id: item.bo_id, line_id: item.line_id, bo_version: 1, quantity: '2', unit_price: '250000.00', changed: true }];
+    const priced = priceItems(d, prices, [item], owner, d.total, d.currency, randomUUID);
+    assert.equal(report(validate(priced, 'INR', owners, [item], d)).purchase_total, '550000.00');
+    assert.equal(priced.allocations[0].amount, '500000.00');
+    assert.throws(() => priceItems(d, [{ ...prices[0], unit_price: '280000.00' }], [item], owner, d.total, d.currency, randomUUID), /Item budgets exceed Purchasing/);
 });

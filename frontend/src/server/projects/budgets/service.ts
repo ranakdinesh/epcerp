@@ -52,11 +52,13 @@ export async function execute(token: string, target: string, raw: unknown) {
         else {
             if (b.state !== 'draft')
                 invalid('state', 'Start a revision before changing an approved budget');
-            if (project.contract_value === null)
-                invalid('contract_value', 'Ask an administrator to enter the total project value first');
             let data = structuredClone(input.action === 'save' ? input.data! : b.data);
-            if (input.action === 'price_items')
-                data = priceItems(previous, input.prices, scope.items, a.id, project.contract_value, project.currency, randomUUID);
+            if (input.action === 'price_items') {
+                const ceiling = previous?.total ?? project.contract_value;
+                if (ceiling === null)
+                    invalid('total', 'Save a budget cost ceiling before entering purchase item prices');
+                data = priceItems(previous, input.prices, scope.items, a.id, ceiling, project.currency, randomUUID);
+            }
             let total: bigint;
             try {
                 total = money(data.total);
@@ -64,7 +66,7 @@ export async function execute(token: string, target: string, raw: unknown) {
             catch {
                 invalid('data', 'Save a valid budget draft first');
             }
-            if (total > money(project.contract_value))
+            if (project.contract_value !== null && total > money(project.contract_value))
                 invalid('total', 'Project budget cannot exceed the total project value');
             data = validate(data, project.currency, scope.owners, scope.items, previous);
             if (input.action === 'approve') {
