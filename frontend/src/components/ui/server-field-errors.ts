@@ -13,7 +13,10 @@ export function serverErrorMessage(payload: unknown, fallback: string): string {
   const messages = detail.flatMap(issue => issue && typeof issue.msg === "string" ? [issue.msg.replace(/^Value error, /, "")] : []);
   return messages.slice(0, 5).join("; ") || fallback;
 }
-export function displayServerErrors(form: HTMLFormElement | undefined, payload: unknown): boolean {
+export function displayServerErrors(form: HTMLFormElement | undefined, payload: unknown, options?: {
+  fieldNames?: Record<string, string>;
+  allowResubmit?: boolean;
+}): boolean {
   if (!form || !payload || typeof payload !== "object" || !("detail" in payload)) return false;
   const detail = (payload as {detail: unknown}).detail;
   if (!Array.isArray(detail)) return false;
@@ -22,12 +25,13 @@ export function displayServerErrors(form: HTMLFormElement | undefined, payload: 
   for (const issue of detail) {
     if (!issue || !Array.isArray(issue.loc) || typeof issue.msg !== "string") continue;
     const path = issue.loc.filter((part: unknown) => part !== "body").join(".");
-    const exact = form.elements.namedItem(path);
     const leaf = path.split(".").at(-1);
+    const exact = form.elements.namedItem(path) ?? (leaf && options?.fieldNames?.[leaf] ? form.elements.namedItem(options.fieldNames[leaf]) : null);
     const candidates = Array.from(form.elements).filter(element => "name" in element && (element as HTMLInputElement).name === leaf);
     const control = exact ?? (candidates.length === 1 ? candidates[0] : null);
     if (!(control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement)) continue;
-    control.setCustomValidity(issue.msg.replace(/^Value error, /, ""));
+    if (!options?.allowResubmit)
+      control.setCustomValidity(issue.msg.replace(/^Value error, /, ""));
     control.dispatchEvent(new CustomEvent("invalid", {cancelable:true, detail: issue.msg.replace(/^Value error, /, "")}));
     first ??= control;
     matched++;

@@ -31,3 +31,10 @@ test('financial comparison retains exact cents above floating-point precision',(
  const c=financeComparison([{line_id:'a',budget:'99999999999999999999.98'}],[{best_price:true,preferred:false,snapshot:{total:'99999999999999999999.99',lines:[{line_id:'a',quoted:'99999999999999999999.99'}]}},{best_price:false,preferred:true,snapshot:{total:'100000000000000000000.01',lines:[{line_id:'a',quoted:'100000000000000000000.01'}]}}]);
  assert.equal(c.totals.lowestVariance,'0.01');assert.equal(c.totals.preferredVariance,'0.03');assert.equal(c.totals.premium,'0.02');
 });
+test('a lump-sum offer has group variances without assigning prices to items',()=>{
+ const lumpSum={...offers[0],snapshot:{total:'295.00',lines:lines.map(({line_id})=>({line_id,quoted:''}))}};
+ const c=financeComparison(lines,[lumpSum,offers[1]]);
+ assert.deepEqual(c.rows.map(r=>[r.lowestAmount,r.lowestVariance,r.premium]),[[null,null,null],[null,null,null]]);
+ assert.deepEqual(c.totals,{budgetAmount:'300.00',lowestAmount:'295.00',preferredAmount:'320.00',lowestVariance:'-5.00',preferredVariance:'20.00',premium:'25.00'});
+ assert.deepEqual(c.issues,[]);
+});

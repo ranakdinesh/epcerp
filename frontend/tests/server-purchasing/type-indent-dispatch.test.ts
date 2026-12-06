@@ -11,12 +11,63 @@ import { pool, transaction } from '../../src/server/db';
 import { currentReleasedFact } from '../../src/server/purchasing/sourcing/reader';
 import { handleMaster } from '../../src/server/master/http';
 import { save, change } from '../../src/server/purchasing/bo/service';
-import { calculate } from '../../src/server/purchasing/quotations/calculation';
+import { calculate, compare, quoteExclusions } from '../../src/server/purchasing/quotations/calculation';
+import type { Document, Quote } from '../../src/server/purchasing/quotations/types';
+import { decide, snapshot } from '../../src/server/purchasing/approvals/policy';
+import type { ApprovalQuote, Source } from '../../src/server/purchasing/approvals/types';
 import { input, normalizeMoney } from '../../src/server/purchasing/quotations/validation';
 import { handlePurchasing } from '../../src/server/purchasing/http';
 import { indiaDate } from '../../src/server/personal-tasks/validation';
 import { project as createProject } from '../server-inbox/fixtures';
 import { definition } from '../server-master/catalogue-fixtures';
+
+test('an unallocated multi-item quotation can be compared and approved at the vendor total', () => {
+    const today = '2026-12-06';
+    const ids = ['cable', 'control'];
+    const doc = {
+        id: 'indent', group_id: 'group', vendor_id: 'vendor', vendor_available: true,
+        data: { is_current: true, sent_date: today, scope_revision: 1, group_name: 'Cables',
+            vendor: { name: 'Vendor' }, lines: ids.map(id => ({ id, quantity: '1' })) },
+    } as Document;
+    const quote = {
+        document_id: doc.id, amount_mode: 'total_only', currency: 'INR', total_amount: '500000.00',
+        reference: 'Quote', received_date: today, valid_until: today, revision: 1,
+        lines: ids.map(line_id => ({ line_id, compliant: true, warranty_months: 48, coverage_type: 'guarantee',
+            pricing_mode: 'line_total', line_total: null, unit_price: null, discount_pct: '0.00', tax_pct: '0.00', notes: '' })),
+    } as Quote;
+    quote.calculation = calculate(quote, doc, today);
+    assert.deepEqual(quoteExclusions(quote, doc, today, 'INR'), []);
+    const [comparison] = compare([quote], [doc], today, 'INR');
+    assert.equal(comparison.rank, 1);
+    assert.equal(comparison.total, '500000.00');
+    assert.deepEqual(comparison.lines.map(line => line.landed), [null, null]);
+
+    const offer: ApprovalQuote = {
+        lowest: true, key: 'indent:1', document_id: doc.id, group_id: doc.group_id, group_name: 'Cables',
+        vendor_id: doc.vendor_id, vendor: 'Vendor', reference: quote.reference, revision: 1,
+        scope_revision: 1, terms: '', valid_until: today, eligible: comparison.eligible,
+        exclusions: comparison.exclusions, total: comparison.total,
+        lines: comparison.lines.map(line => ({
+            line_id: line.line_id, quantity: line.quantity, quoted: line.landed ?? '', coverage: 'guarantee',
+            months: 48, notes: '', item: { id: line.line_id, sku: line.line_id, description: 'Cable', uom: 'm', manufacturer: '', engineering_key: '' },
+            price: { pricing_mode: 'line_total', unit_price: '', base: '', discount_percent: '0.00',
+                tax_percent: '0.00', discount: '', tax: '', allocated_charges: '' },
+        })),
+    };
+    const source: Source = {
+        project_id: 'project', bo_id: 'bo', currency: 'INR', available: true, groups: [], quotes: [offer],
+        budget: { revision: 1, currency: 'INR', decision_id: 'budget',
+            allocations: ids.map(line_id => ({ bo_id: 'bo', line_id, amount: '240000.00' })) },
+    };
+    const submitted = snapshot(offer, source);
+    assert.equal(submitted.budget_issue, undefined);
+    assert.equal(submitted.budget_revision, 1);
+    assert.deepEqual(submitted.lines.map(line => [line.quoted, line.budget, line.difference]),
+        [['', '240000.00', undefined], ['', '240000.00', undefined]]);
+    const approved = decide(submitted, ids.map(line_id => ({ line_id, decision: 'accept', comment: '' })));
+    assert.equal(approved.state, 'approved');
+    assert.equal(approved.total, '500000.00');
+});
 
 test('vendor dispatch gates pricing and a sole Superadmin can submit and approve the resulting shortlist', {
     skip: !process.env.EPCERP_DATABASE_URL,

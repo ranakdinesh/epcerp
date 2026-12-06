@@ -130,8 +130,6 @@ export function quoteExclusions(q: Quote, d: Document, today: string, currency: 
         exclusions.push('Superseded indent scope — revised quotation required');
     if (q.currency !== currency)
         exclusions.push('Quotation currency differs from the project');
-    if (q.amount_mode === 'total_only' && q.calculation.lines.some(line => line.landed === null))
-        exclusions.push('Enter internal item allocations before Finance submission');
     if (q.amount_mode === 'total_only' && q.calculation.lines.some(line => line.warranty_months == null))
         exclusions.push('Record warranty or guarantee for every item');
     if (!q.calculation.complete)

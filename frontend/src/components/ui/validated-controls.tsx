@@ -89,7 +89,7 @@ export function ValidatedLabel({ children, required: explicitRequired, ...props 
   }) : redStars(children);
   return <label {...props}>{content}</label>;
 }
-export function ValidatedForm({ onSubmit, ...props }: ComponentProps<"form">) {
+export function ValidatedForm({ onSubmit, onValidationFailure, ...props }: ComponentProps<"form"> & { onValidationFailure?: (message: string) => void }) {
   function submit(event: SubmitEvent<HTMLFormElement>) {
     const form = event.currentTarget;
     // Native validation reports every invalid control; messages stay next to inputs.
@@ -97,9 +97,11 @@ export function ValidatedForm({ onSubmit, ...props }: ComponentProps<"form">) {
     const invalid = controls.filter(control => controlError(control));
     const emptyGroups = Array.from(form.querySelectorAll<HTMLElement>("[data-required-selection]")).filter(group => !group.closest("fieldset:disabled") && (group.dataset.selectionCount !== undefined ? Number(group.dataset.selectionCount) === 0 : !group.querySelector("input:checked")));
     if (invalid.length || emptyGroups.length) {
+      const message = invalid[0] ? controlError(invalid[0]) : "Complete the required selections.";
       emptyGroups.forEach(group => group.dispatchEvent(new Event("invalid", {cancelable: true})));
       invalid.forEach(control => control.dispatchEvent(new Event("invalid", { cancelable: true })));
       event.preventDefault();
+      onValidationFailure?.(message);
       (invalid[0] ?? emptyGroups[0].querySelector<HTMLElement>("input,button") ?? emptyGroups[0]).focus();
       return;
     }

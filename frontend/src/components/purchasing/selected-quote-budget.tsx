@@ -7,6 +7,7 @@ type Preview = {
   quote_key: string;
   budget_revision: number | null;
   currency: string;
+  total: string;
   message: string;
   lines: { line_id: string; item: { description?: string; sku?: string }; quantity: string; budget: string | null; quoted: string | null; difference: string | null }[];
 };
@@ -29,6 +30,7 @@ export function SelectedQuoteBudget({ url, quoteKey }: { url: string; quoteKey: 
   const money = (value: string | null) => value === null ? "Not allocated / quoted" : quotationMoney(value,result.currency);
   return <section className="space-y-3">
     <h5 className="font-bold">Selected quotation vs approved item budgets</h5>
+    <p className="text-sm font-semibold">Quotation total {money(result.total)}</p>
     <p className="text-sm text-slate-600">{result.message}{result.budget_revision !== null ? ` Budget revision ${result.budget_revision}.` : ""}</p>
     <DataGrid label="Selected quotation budget comparison" rows={result.lines.map(line => ({ ...line, id: line.line_id }))} searchable={false} paginate={false} columns={[
       { key: "item", label: "Item", value: line => line.item.description ?? line.item.sku ?? line.line_id },

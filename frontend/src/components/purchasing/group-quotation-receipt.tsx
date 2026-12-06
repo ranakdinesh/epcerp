@@ -40,6 +40,8 @@ export function GroupQuotationReceipt({ workspace, busy, error, url, blocked, in
  const editing=workspace.frozen||!dispatchComplete?null:editor??(!resumeHandled&&workspace.can_write&&resumeAttempt?.state==="rejected"&&resumeAttempt.return_action==="negotiate"&&resumeAttempt.quote_key===key?resumeDoc??null:null);
  function setEditing(value:VendorIndent|null){setResumeHandled(true);setEditor(value)}
   const [tab, setTab] = useState<"file" | "prices">("file");
+  const [validationError, setValidationError] = useState("");
+  const drawerError = validationError || error;
   const [attachment, setAttachment] = useState("");
   const [noDocument, setNoDocument] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -67,7 +69,7 @@ export function GroupQuotationReceipt({ workspace, busy, error, url, blocked, in
   const revision = viewing ? revisions(viewing.id).find(revision=>revision.revision===selectedRevision) : undefined;
   const today = new Date().toLocaleDateString("en-CA", {timeZone:"Asia/Kolkata"});
   function open(document: VendorIndent) {
-    setEditing(document); setTab("file"); setAttachment(""); setSelectedFile(null); setNoDocument(false);
+    setEditing(document); setTab("file"); setAttachment(""); setSelectedFile(null); setNoDocument(false); setValidationError("");
   }
 
  const download = (documentId: string, file: Pick<QuotationFile,"id"|"filename">) => <a className="text-blue-700 underline" href={`${url}/${documentId}/attachments/${file.id}/download`}>{file.filename}</a>;
@@ -109,15 +111,14 @@ export function GroupQuotationReceipt({ workspace, busy, error, url, blocked, in
         {workspace.frozen?"Unfreeze":"Freeze"}
       </button>}
     </div>
-    {editing && <RecordDrawer centered wide footer={<div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-slate-600">{tab === "file" ? "Choose a quotation document or record manual receipt to continue." : "Review item prices and terms, then save this revision."}</p><div className="flex gap-2"><button type="button" className={button} disabled={busy} onClick={()=>setEditing(null)}>Cancel</button>{tab === "prices" && <button type="submit" form={formId} className={`${button} !border-blue-700 !bg-blue-700 !text-white`} disabled={busy||!workspace.can_write||!canEnterPrices}>{busy?"Saving…":previous?"Save new quotation revision":"Save item quotation"}</button>}</div></div>} title={`${previous?"New quotation revision":"Receive quotation"} — ${editing.data.group_name} / ${editing.data.vendor.name}`} onClose={()=>{if(!busy)setEditing(null);}}>
+    {editing && <RecordDrawer centered wide footer={<div className="flex flex-wrap items-center justify-between gap-3">{drawerError ? <p role="alert" className="min-w-0 flex-1 break-words rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-800">{drawerError}</p> : <p className="text-sm text-slate-600">{tab === "file" ? "Choose a quotation document or record manual receipt to continue." : "Review the quotation and terms, then save this revision."}</p>}<div className="flex flex-wrap gap-2"><button type="button" className={button} disabled={busy} onClick={()=>setEditing(null)}>Cancel</button>{tab === "prices" && <button type="submit" form={formId} className={`${button} !border-blue-700 !bg-blue-700 !text-white`} disabled={busy||!workspace.can_write||!canEnterPrices}>{busy?"Saving…":previous?"Save new quotation revision":"Save quotation"}</button>}</div></div>} title={`${previous?"New quotation revision":"Receive quotation"} — ${editing.data.group_name} / ${editing.data.vendor.name}`} onClose={()=>{if(!busy)setEditing(null);}}>
       {negotiating&&<p className="mb-3 rounded-lg bg-amber-50 p-3 text-sm">Finance requested negotiation. Enter revised discounts, attach the revised offer and save a new quotation revision. {returned?.review_comment}</p>}
       <p className="mb-3 break-words text-xs text-slate-600">Indent {editing.data.number} · sent {editing.data.sent_date} · {editing.data.lines.length} items.{previous && ` Previous quotation ${previous.reference}; its prices are copied for review and remain saved separately.`}</p>
       <nav aria-label="Quotation receipt steps" className="mb-4 flex flex-wrap gap-2"><button type="button" className={`${button} ${tab=== "file" ? "!border-blue-700 !bg-blue-50 !text-blue-800" : ""}`} aria-pressed={tab==="file"} disabled={busy} onClick={()=>setTab("file")}>1. Quotation document</button><button type="button" className={`${button} ${tab==="prices" ? "!border-blue-700 !bg-blue-50 !text-blue-800" : ""}`} aria-pressed={tab==="prices"} disabled={busy||!canEnterPrices} onClick={()=>setTab("prices")}>2. Enter item prices</button></nav>
-      {error && <p role="alert" className="mb-3 text-red-800">{error}</p>}
       {/* Keep both panels mounted so revisiting the file never loses entered prices. */}
       <div hidden={tab!=="file"} className="space-y-4">
         <ValidatedLabel className="indent-selection flex min-h-11 items-center gap-2"><ValidatedInput aria-label="Quotation document not provided" type="checkbox" checked={noDocument} disabled={busy} onChange={event=>{setNoDocument(event.target.checked);if(event.target.checked){setAttachment("");setSelectedFile(null);setTab("prices");}}}/>Quotation document not provided — enter prices manually</ValidatedLabel>
-        {!noDocument && <ValidatedForm className="space-y-3" onSubmit={async event=>{event.preventDefault();if(!selectedFile)return;const file=await onUpload(editing,selectedFile);if(file){setAttachment(file.id);setSelectedFile(null);setTab("prices");}}}>
+        {!noDocument && <ValidatedForm className="space-y-3" onValidationFailure={setValidationError} onSubmit={async event=>{event.preventDefault();setValidationError("");if(!selectedFile)return;const file=await onUpload(editing,selectedFile);if(file){setAttachment(file.id);setSelectedFile(null);setTab("prices");}}}>
           <ValidatedLabel className="block font-semibold">Quotation file<ValidatedInput required type="file" name="quotation_file" accept=".pdf,.png,.jpg,.jpeg,.xlsx" className={field} disabled={busy} onChange={event=>setSelectedFile(event.target.files?.[0]??null)}/></ValidatedLabel>
           <p className="text-sm text-slate-600">PDF, PNG, JPEG or XLSX, at most 10 MiB. Uploaded files are saved immediately. Upload the revised vendor document for each negotiation round.</p>
           <button type="submit" className={button} disabled={busy||!selectedFile}>{busy?"Uploading…":"Upload and continue to prices"}</button>
@@ -126,7 +127,7 @@ export function GroupQuotationReceipt({ workspace, busy, error, url, blocked, in
 
       </div>
       <div hidden={tab!=="prices"}>
-        <ValidatedForm id={formId} key={editing.id} className="space-y-5" onSubmit={async event=>{event.preventDefault();if(workspace.can_write && canEnterPrices && await onSave(event.currentTarget,editing))setEditing(null);}}>
+        <ValidatedForm id={formId} key={editing.id} className="space-y-5" onValidationFailure={setValidationError} onSubmit={async event=>{event.preventDefault();setValidationError("");if(workspace.can_write && canEnterPrices && await onSave(event.currentTarget,editing))setEditing(null);}}>
           <ValidatedInput type="hidden" name="document_not_provided" value={String(noDocument)}/><ValidatedInput type="hidden" name="attachment_id" value={noDocument?"":attachment}/><ValidatedInput type="hidden" name="evidence_reference" value={workspace.attachments.find(file=>file.id===attachment)?.filename??""}/>
           <fieldset disabled={busy||!canEnterPrices} className="min-w-0 space-y-5">
             <section aria-label="Quotation details" className="space-y-3"><h3 className="font-bold">Quotation details</h3><div className="grid gap-4 sm:grid-cols-2">{input("reference","Vendor quote reference","text",previous?.reference??"",{maxLength:128})}{input("received_date","Quotation received date","date",previous?.received_date??today,{min:editing.data.sent_date!,max:today})}{input("valid_until","Valid until","date",previous?.valid_until||today)}{input("delivery_days","Delivery timeline (days from PO)","number",String(previous?.delivery_days??0),{min:0,max:3650,step:1})}</div></section>

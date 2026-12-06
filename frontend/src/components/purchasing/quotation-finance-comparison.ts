@@ -12,8 +12,11 @@ export function financeComparison<L extends InputLine>(lines:L[],offers:Offer[])
  const values=lines.map(line=>{const budget=cents(line.budget),low=cents(lowLines.get(line.line_id)?.quoted),pref=cents(preferredLines.get(line.line_id)?.quoted);return {line,budget,low,pref};});
  const rows=values.map(({line,budget,low,pref})=>({...line,id:line.line_id,budgetAmount:amount(budget),lowestAmount:amount(low),preferredAmount:amount(pref),lowestVariance:amount(difference(low,budget)),preferredVariance:amount(difference(pref,budget)),premium:amount(difference(pref,low))}));
  const budget=sum(values.map(v=>v.budget)),lowSum=sum(values.map(v=>v.low)),prefSum=sum(values.map(v=>v.pref)),lowTotal=cents(lowest?.total),prefTotal=cents(preferred?.total);
+ const totalOnly=(offer:Offer['snapshot']|undefined)=>Boolean(offer?.lines.length && offer.lines.every(line=>line.quoted===''||line.quoted===null));
+ const lowestComparable=lowSum!==null||totalOnly(lowest)?lowTotal:null;
+ const preferredComparable=prefSum!==null||totalOnly(preferred)?prefTotal:null;
  const issues:string[]=[];
  if(lowTotal!==null&&lowSum!==null&&lowTotal!==lowSum)issues.push("Lowest-price total differs from its item amounts. Review the source quotation.");
  if(prefTotal!==null&&prefSum!==null&&prefTotal!==prefSum)issues.push("Preferred total differs from its item amounts. Review the source quotation.");
- return {rows,lowest,preferred,issues,totals:{budgetAmount:amount(budget),lowestAmount:amount(lowTotal),preferredAmount:amount(prefTotal),lowestVariance:amount(difference(lowSum===null?null:lowTotal,budget)),preferredVariance:amount(difference(prefSum===null?null:prefTotal,budget)),premium:amount(difference(prefSum===null?null:prefTotal,lowSum===null?null:lowTotal))}};
+ return {rows,lowest,preferred,issues,totals:{budgetAmount:amount(budget),lowestAmount:amount(lowTotal),preferredAmount:amount(prefTotal),lowestVariance:amount(difference(lowestComparable,budget)),preferredVariance:amount(difference(preferredComparable,budget)),premium:amount(difference(preferredComparable,lowestComparable))}};
 }

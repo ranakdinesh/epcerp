@@ -27,7 +27,10 @@ export function financeBudget(raw: Attempt, s: Source): Attempt {
         if (budget === undefined)
             continue;
         try {
-            line.difference = difference(line.quoted, budget);
+            if (line.quoted === '')
+                money(budget);
+            else
+                line.difference = difference(line.quoted, budget);
             line.budget = budget;
         }
         catch (e) {
