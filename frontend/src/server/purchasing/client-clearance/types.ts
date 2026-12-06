@@ -19,6 +19,7 @@ export type Record = PackageRecord & {
     source_snapshot: Source;
     clearance: Clearance;
     clearance_evidence?: StageEvidence;
+    completion_method?: 'client_email';
 };
 export type Command = {
     version: number;
