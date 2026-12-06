@@ -27,6 +27,7 @@ import * as quality from './quality/service';
 import * as supportingDocuments from './quality/support';
 import * as clearanceMail from './clearance-mail/service';
 import * as clientClearance from './client-clearance/service';
+import * as clearanceReceipt from './client-clearance/receipt';
 import * as dispatch from './dispatch/service';
 import * as siteReceipts from './site-receipts/service';
 import * as grns from './grns/service';
@@ -310,6 +311,12 @@ export async function handlePurchasing(request: Request) {
                     return json(await service.workspace(token, p, id));
                 if (m === 'POST')
                     return json(await service.execute(token, p, id, await body(request, stageFields[sub])));
+            }
+            if (sub === 'client-clearance' && n === 6 && parts[5] === 'receipt') {
+                if (m === 'GET')
+                    return json(await clearanceReceipt.workspace(token, p, id));
+                if (m === 'POST')
+                    return json(await clearanceReceipt.complete(token, p, id, await body(request, ['version', 'quality_version', 'received_date'])));
             }
             if (sub === 'client-clearance' && parts[5] === 'mail') {
                 if (n === 6 && m === 'GET')

@@ -317,7 +317,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             let workflow = await purchase('/purchase-workflow', { indent_id: indent.id, demand_id: bo.lines[0].demand_id });
             packageIDs = [workflow.package.id];
             const packagePath = '/purchase-workflow/' + packageIDs[0];
-            workflow = await purchase(packagePath + '/assignments', { version: workflow.package.version, rows: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(number => ({ number, team: 'QA', doer_id: buyerID, resolver_id: financeID, planned_date: due })) });
+            workflow = await purchase(packagePath + '/assignments', { version: workflow.package.version, rows: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map(number => ({ number, team: 'QA', doer_id: buyerID, resolver_id: financeID, planned_date: due })) });
             const sourcingPath = packagePath + '/sourcing';
             let sourcing = await purchase(sourcingPath, { version: 0, action: 'configure', approver_id: financeID });
             const approved = sourcing.approved_evidence[0], price = approved.price;
@@ -728,9 +728,60 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
                 assert.equal(recorded.mail.reference, manual.reference);
             }
             if (index === packageIDs.length - 1) assert.ok((await projectProgress()).completed_steps.includes(22));
-            await assert.rejects(purchase(clearancePath, { version: 0, action: 'record', clearance }), /clearance certificate/);
-            const cleared = await stageEvidence(clearancePath, { version: 0, action: 'record', clearance }, pdf, 'qa-mdcc.pdf', 'application/pdf');
-            assert.equal(cleared.record.clearance.status, 'cleared');
+            const receiptPath = fullProjectPath + clearancePath + '/receipt';
+            const dispatchPath = itemPath + '/dispatch';
+            const dispatchBefore = await readPurchase(fullProjectPath + dispatchPath);
+            assert.deepEqual(dispatchBefore.actions, []);
+
+            if (groupTotal && index === 1) {
+                // Legacy certificate records remain valid and readable from the simplified workspace.
+                await assert.rejects(purchase(clearancePath, { version: 0, action: 'record', clearance }), /clearance certificate/);
+                const legacy = await stageEvidence(clearancePath, { version: 0, action: 'record', clearance }, pdf, 'qa-mdcc.pdf', 'application/pdf');
+                assert.equal(legacy.record.clearance.status, 'cleared');
+                const displayed = await readPurchase(receiptPath);
+                assert.equal(displayed.completed.certificate, 'qa-mdcc.pdf');
+                assert.equal(displayed.completed.by_email, false);
+                assert.deepEqual(await download(clearancePath + '/evidence'), pdf);
+            } else {
+                if (!groupTotal) {
+                    await purchase(clearancePath, { version: 0, action: 'record',
+                        clearance: { status: 'pending', mdcc_ref: '', clearance_date: '', cleared_by_authority: '', remarks: '', file_name: '' } });
+                }
+                const workspace = await readPurchase(receiptPath);
+                assert.equal(workspace.can_complete, true);
+                assert.equal(workspace.earliest_date, date);
+                const receipt = { version: workspace.version, quality_version: workspace.quality_version, received_date: date };
+                const save = (command: object, token = buyer) => post(handlePurchasing, receiptPath, command, token);
+                await assert.rejects(save(receipt, ''), { status: 401 });
+                await assert.rejects(save({ ...receipt, actor_id: financeID }), { status: 422 });
+                await assert.rejects(save({ ...receipt, received_date: '2999-01-01' }), /actual email receipt date/);
+                await assert.rejects(save({ ...receipt, received_date: '2000-01-01' }), /actual email receipt date/);
+                await assert.rejects(save({ ...receipt, quality_version: receipt.quality_version + 1 }), { status: 409 });
+                const concurrent = await Promise.allSettled([save(receipt), save(receipt)]);
+                const successes = concurrent.filter(attempt => attempt.status === 'fulfilled');
+                assert.equal(successes.length, 1);
+                const cleared = await readPurchase(receiptPath);
+                assert.equal(cleared.completed.by, buyerID);
+                assert.equal(cleared.completed.date, date);
+                assert.equal(cleared.completed.by_email, true);
+                assert.equal(cleared.can_complete, false);
+                assert.ok(cleared.completed.at);
+                const legacy = await readPurchase(fullProjectPath + clearancePath);
+                assert.equal(legacy.record.clearance.status, 'cleared');
+                assert.match(legacy.record.clearance.mdcc_ref, /^EMAIL-/);
+                assert.equal(await sql.query(`SELECT id FROM purchase_client_clearance_events
+                    WHERE subject_id=$1 AND created_by_id=$2 AND reason='Recorded receipt of the client dispatch clearance email'`,
+                [legacy.record.id, buyerID]).then(result => result.rowCount), 1);
+            }
+
+            const dispatchAfter = await readPurchase(fullProjectPath + dispatchPath);
+            assert.equal(dispatchAfter.source.available, true);
+            assert.equal(dispatchAfter.source.clearance_date, date);
+            assert.ok(dispatchAfter.actions.includes('record'));
+            const recordedDispatch = await purchase(dispatchPath, { version: 0, action: 'record',
+                dispatch: { status: 'dispatched', dispatch_date: date, transporter_name: 'QA transport', lr_number: 'QA LR' } });
+            assert.equal(recordedDispatch.record.dispatch.status, 'dispatched');
+            if (index === packageIDs.length - 1) assert.ok((await projectProgress()).completed_steps.includes(15));
         }
 
 

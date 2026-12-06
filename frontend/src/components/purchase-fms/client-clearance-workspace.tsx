@@ -1,39 +1,91 @@
 "use client";
-import {PurchaseSectionHeader} from "./purchase-layout";
-import {useEffect,useId,useState,type SubmitEvent} from "react";
-import {PlusIcon} from "@heroicons/react/24/outline";
-import {DataGrid,GridAction} from "@/components/ui/data-grid";
-import {RecordDrawer} from "@/components/ui/record-drawer";
-import {ValidatedForm,ValidatedInput,ValidatedLabel,ValidatedSelect,ValidatedTextarea} from "@/components/ui/validated-controls";
-import {displayServerErrors} from "@/components/ui/server-field-errors";
-import {UserIdentity} from "@/components/personal-profile";
-import {indiaDate} from "./acceptance-model";
-import {clearanceCommand,clearanceLabels,type ClearanceData,type ClearanceRecord,type ClearanceSource,type ClearanceStatus} from "./client-clearance-model";
-const button="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50";
-const primary=`${button} border-transparent bg-blue-700 text-white`;
-const input="mt-2 block min-h-11 w-full rounded-lg border border-slate-300 bg-white p-3";
-export function ClientClearanceWorkspace({project,packageId}:{project:string;packageId:string}){
- const url=`/api/projects/${project}/purchase-workflow/${packageId}/client-clearance`;
- const [data,setData]=useState<ClearanceData|null>(null),[error,setError]=useState(""),[reload,setReload]=useState(0),[action,setAction]=useState<"record"|"revise"|null>(null),[view,setView]=useState(false),[notice,setNotice]=useState("");
- useEffect(()=>{const c=new AbortController();fetch(url,{cache:"no-store",signal:c.signal}).then(async r=>{const body=await r.json();if(!r.ok)throw Error(typeof body.detail==="string"?body.detail:"Cannot load client clearance");if(!c.signal.aborted){setData(body);setError("");}}).catch(e=>{if(!c.signal.aborted){setData(null);setError(e.message);}});return()=>c.abort();},[url,reload]);
- if(!data)return <section>{error?<p role="alert">{error}</p>:<p role="status">Loading Client MDCC…</p>}<button className={button} onClick={()=>setReload(n=>n+1)}>Retry</button></section>;
- const record=data.record,canWrite=data.actions.includes("record");
- return <section className="space-y-4"><PurchaseSectionHeader title="Client dispatch clearance (MDCC)" description={<>Record the actual client decision against current verified quality and issued IRN.</>}>{canWrite&&!record&&<button className={`${primary} w-full sm:w-auto`} onClick={()=>setAction("record")}><PlusIcon className="h-5 w-5"/>Add Client MDCC</button>}</PurchaseSectionHeader>
- {notice&&<p role="status">{notice}</p>}{data.source.blockers.length>0&&<p role="alert">{data.source.blockers.join("; ")}</p>}{data.task_only&&<p className="text-sm">Your assigned Client MDCC task only.</p>}
- <ClearanceSourceDetails source={data.source}/>
- {record?.clearance_evidence&&<a className="app-action inline-flex min-h-11 items-center rounded-lg px-4 font-semibold" href={`${url}/evidence`}>Download client-issued clearance certificate</a>}
- {record?<><DataGrid<ClearanceRecord> label="Client dispatch clearances" rows={[record]} columns={[{key:"number",label:"PO",value:r=>r.source_snapshot.number},{key:"status",label:"Status",value:r=>clearanceLabels[r.clearance.status]},{key:"mdcc",label:"MDCC reference",value:r=>r.clearance.mdcc_ref||"Pending"},{key:"date",label:"Clearance date",value:r=>r.clearance.clearance_date||"Pending"},{key:"authority",label:"Client authority",value:r=>r.clearance.cleared_by_authority||"Not recorded"}]} actions={()=><><GridAction kind="view" label="View Client MDCC" onClick={()=>setView(true)}/>{canWrite&&<GridAction kind="edit" label="Edit Client MDCC" onClick={()=>setAction("record")}/>}</>}/>
- {data.actions.includes("revise")&&<button className={button} onClick={()=>setAction("revise")}>Start clearance revision</button>}
- {record.clearance.status==="cleared"&&<p className="text-sm">Cleared client evidence is retained. Corrections require a reasoned revision; material dispatch remains a separate step.</p>}
-</>:<p>No client MDCC has been recorded for this package.</p>}
- {action&&<ClearanceEditor key={`${record?.version??0}:${action}`} data={data} action={action} url={url} close={()=>setAction(null)} saved={next=>{setData(next);setAction(null);setNotice("Client clearance saved.");}}/>}
- {view&&record&&<RecordDrawer title="Client MDCC details" wide onClose={()=>setView(false)}><ClearanceDetails record={record}/></RecordDrawer>}
- </section>;
-}
-function ClearanceSourceDetails({source:s}:{source:ClearanceSource}){return <section className="space-y-2 rounded-xl border p-4 text-sm"><h3 className="font-semibold">Verified quality and issued IRN source</h3><div className="grid gap-2 sm:grid-cols-2"><p>PO: {s.number||"Pending"}</p><p>Supplier: {s.supplier_name||"Pending"}</p><p className="break-words">{s.description}</p><p>Cleared quantity: {s.cleared_quantity} {s.uom}</p><p>IR: {s.ir_number||"Pending"}</p><p>IRN: {s.irn_number||"Pending"}</p><p>Issued: {s.issue_date||"Pending"}</p><p>Quality revision: {s.quality_revision||"Pending"} · Version {s.quality_version||"Pending"}</p></div></section>;}
-function ClearanceDetails({record}:{record:ClearanceRecord}){const c=record.clearance;return <section className="space-y-4 text-sm"><ClearanceSourceDetails source={record.source_snapshot}/><dl className="grid gap-3 sm:grid-cols-2">{[["Status",clearanceLabels[c.status]],["MDCC reference",c.mdcc_ref],["Clearance date",c.clearance_date],["Client / consultant authority",c.cleared_by_authority],["Instructions / remarks",c.remarks],["Client MDCC document reference (file not uploaded)",c.file_name]].map(([label,value])=><div key={label} className="min-w-0"><dt className="font-semibold">{label}</dt><dd className="mt-1 whitespace-pre-wrap break-words">{value||"Not recorded"}</dd></div>)}</dl><p>Created by <UserIdentity id={record.created_by_id} name="Clearance creator"/> · {new Date(record.created_at).toLocaleString()}</p><p>Updated by <UserIdentity id={record.updated_by_id} name="Clearance recorder"/> · {new Date(record.updated_at).toLocaleString()} · Version {record.version} · Revision {record.revision}</p></section>;}
-function ClearanceEditor({data,action,url,close,saved}:{data:ClearanceData;action:"record"|"revise";url:string;close:()=>void;saved:(data:ClearanceData)=>void}){
- const formId=useId(),r=data.record?.clearance;const [status,setStatus]=useState<ClearanceStatus>(r?.status??"pending"),[busy,setBusy]=useState(false),[error,setError]=useState("");const cleared=status==="cleared";
- async function submit(event:SubmitEvent<HTMLFormElement>){event.preventDefault();const form=event.currentTarget;setBusy(true);setError("");try{const fields=new FormData(form),command=clearanceCommand(data.record?.version??0,action,fields);const file=fields.get("evidence");const upload=file instanceof File&&file.size>0;if(upload){fields.delete("evidence");for(const name of [...fields.keys()])fields.delete(name);fields.set("file",file);fields.set("reason",JSON.stringify(command));}const response=await fetch(upload?`${url}/evidence`:url,{method:"POST",...(upload?{body:fields}:{headers:{"Content-Type":"application/json"},body:JSON.stringify(command)})});const body=await response.json();if(!response.ok){if(!displayServerErrors(form,body))setError(typeof body.detail==="string"?body.detail:"Cannot save client clearance. Your draft is retained; review current source and version before retrying.");return;}saved(body);}catch{setError("Cannot save client clearance. Your draft is retained; check saved state before retrying.");}finally{setBusy(false);}}
- return <RecordDrawer title={action==="revise"?"Start clearance revision":data.record?"Edit Client MDCC":"Add Client MDCC"} wide onClose={close} footer={<div className="flex justify-end gap-3"><button type="button" className={button} disabled={busy} onClick={close}>Cancel</button><button type="submit" form={formId} className={primary} disabled={busy}>{busy?"Saving…":action==="revise"?"Start revision":"Save changes"}</button></div>}><ValidatedForm id={formId} onSubmit={submit} className="space-y-5"><ClearanceSourceDetails source={data.source}/>{action==="revise"?<p className="text-sm">Reset clearance to pending and capture current verified quality/IRN. Prior MDCC reference, client instructions and actor history remain retained for review.</p>:<fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2"><ValidatedLabel className="block text-sm font-semibold">Client clearance status<ValidatedSelect name="status" required value={status} onChange={e=>setStatus(e.target.value as ClearanceStatus)} className={input}>{Object.entries(clearanceLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</ValidatedSelect></ValidatedLabel><ValidatedLabel className="block text-sm font-semibold">MDCC reference<ValidatedInput name="mdcc_ref" required={cleared} maxLength={200} defaultValue={r?.mdcc_ref??""} className={input}/></ValidatedLabel><ValidatedLabel className="block text-sm font-semibold">Actual clearance date<ValidatedInput name="clearance_date" type="date" required={cleared} min={data.source.issue_date} max={indiaDate()} defaultValue={r?.clearance_date??""} className={input}/></ValidatedLabel><ValidatedLabel className="block text-sm font-semibold">Client / consultant authority<ValidatedInput name="cleared_by_authority" maxLength={300} defaultValue={r?.cleared_by_authority??""} className={input}/></ValidatedLabel><ValidatedLabel className="block text-sm font-semibold sm:col-span-2">Instructions / remarks<ValidatedTextarea name="remarks" maxLength={4000} defaultValue={r?.remarks??""} className={input}/></ValidatedLabel>{status==="cleared"&&<ValidatedLabel className="block text-sm font-semibold sm:col-span-2">Client-issued clearance certificate<ValidatedInput name="evidence" type="file" required accept=".pdf,.png,.jpg,.jpeg" className={input}/></ValidatedLabel>}</fieldset>}<ValidatedLabel className="block text-sm font-semibold">Reason<ValidatedTextarea name="reason" required disabled={busy} maxLength={2000} className={input}/></ValidatedLabel>{error&&<p role="alert">{error}</p>}</ValidatedForm></RecordDrawer>;
+
+import { useEffect, useState, type SubmitEvent } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { UserIdentity } from "@/components/personal-profile";
+import { ValidatedForm, ValidatedInput, ValidatedLabel } from "@/components/ui/validated-controls";
+import { displayServerErrors } from "@/components/ui/server-field-errors";
+import { clearanceReceiptCommand, type ClearanceReceipt } from "./client-clearance-model";
+import { read } from "./data";
+import { PurchaseSectionHeader } from "./purchase-layout";
+
+const button = "inline-flex min-h-11 items-center rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50";
+const primary = `${button} border-transparent bg-blue-700 text-white`;
+
+export function ClientClearanceWorkspace({ project, packageId }: { project: string; packageId: string }) {
+  const router = useRouter();
+  const url = `/api/projects/${project}/purchase-workflow/${packageId}/client-clearance`;
+  const dispatchUrl = `/dashboard?${new URLSearchParams({ screen: "purchase-fms", project, step: "PUR-16", package: packageId })}`;
+  const [data, setData] = useState<ClearanceReceipt | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    read<ClearanceReceipt>(url + "/receipt", controller.signal)
+      .then(result => { if (!controller.signal.aborted) { setData(result); setError(""); } })
+      .catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    return () => controller.abort();
+  }, [url, refresh]);
+
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!data || busy) return;
+    const form = event.currentTarget;
+    const command = clearanceReceiptCommand(data, new FormData(form));
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(url + "/receipt", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command),
+      });
+      const body = await response.json();
+      if (!response.ok) {
+        if (!displayServerErrors(form, body)) setError(typeof body.detail === "string" ? body.detail : "Unable to save client clearance.");
+        return;
+      }
+      setData(body);
+      window.dispatchEvent(new CustomEvent("purchase-progress-saved", { detail: project }));
+      router.push(dispatchUrl);
+    } catch {
+      setError("Unable to confirm the save. Reload the clearance before trying again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="space-y-4">
+    <PurchaseSectionHeader title="Dispatch Clearance (Client)" description={data?.po ? `${data.po} · ${data.item}` : undefined}/>
+    {error && <div role="alert" className="rounded-lg border border-red-200 p-3 text-sm text-red-800">
+      {error} <button type="button" className="ml-2 underline" onClick={() => setRefresh(value => value + 1)}>Reload clearance</button>
+    </div>}
+    {!data && !error && <p role="status">Loading client clearance…</p>}
+    {data?.blockers.length ? <ul role="alert" className="list-disc space-y-1 pl-5 text-sm">
+      {data.blockers.map((blocker, index) => <li key={index}>{blocker}</li>)}
+    </ul> : null}
+    {data?.completed && <div className="space-y-3">
+      <p role="status" className="font-semibold">Done</p>
+      <dl className="grid gap-2 text-sm sm:grid-cols-[max-content_1fr]">
+        <dt className="font-semibold">{data.completed.by_email ? "Client email received" : "Client clearance date"}</dt>
+        <dd>{data.completed.date.split("-").reverse().join("-")}</dd>
+        <dt className="font-semibold">Recorded by</dt>
+        <dd><UserIdentity id={data.completed.by} name="Clearance recorder"/></dd>
+        <dt className="font-semibold">Recorded on</dt>
+        <dd>{new Date(data.completed.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}</dd>
+      </dl>
+      {data.completed.certificate && <a className="block text-sm underline" href={url + "/evidence"}>Download client clearance certificate</a>}
+      <Link className={button} href={dispatchUrl}>Open Material Dispatch</Link>
+    </div>}
+    {data?.can_complete && <ValidatedForm onSubmit={submit} className="space-y-3">
+      <ValidatedLabel className="block">Date the client clearance email was received
+        <ValidatedInput className="mt-2 block min-h-11 w-full max-w-xs rounded-lg border border-slate-300 px-3 py-2"
+          name="received_date" type="date" required min={data.earliest_date} max={data.today} disabled={busy}/>
+      </ValidatedLabel>
+      <button type="submit" className={primary} disabled={busy}>{busy ? "Saving…" : "Done"}</button>
+    </ValidatedForm>}
+    {data && !data.can_complete && !data.completed && !data.blockers.length &&
+      <p role="status">The assigned client-clearance owner can record the receipt date.</p>}
+  </section>;
 }
