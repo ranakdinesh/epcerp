@@ -77,8 +77,11 @@ export async function handlePurchasing(request: Request) {
             return json(await approvalReads.queue(token, Number(offset)));
         }
         if (n === 1 && parts[0] === 'purchase-advances' && m === 'GET') {
-            query(q);
-            return json(await advances.queue(token));
+            query(q, ['offset']);
+            const offset = q.get('offset') ?? '0';
+            if (!/^\d+$/.test(offset))
+                invalid('offset', 'Offset must be between 0 and 1000000');
+            return json(await advances.queue(token, Number(offset)));
         }
         if (n === 1 && parts[0] === 'indent-dispatch-notifications' && m === 'GET')
             return json(await indentDocuments.notifications(token));

@@ -12,6 +12,7 @@ import { handleMaster } from '../../src/server/master/http';
 import { seal } from '../../src/server/master/documents/files';
 import { status, review } from '../../src/server/master/verification/service';
 import { execute as saveBudget } from '../../src/server/projects/budgets/service';
+import { handleInbox } from '../../src/server/inbox/http';
 import { handlePurchasing } from '../../src/server/purchasing/http';
 import { catalogue, permitted } from '../../src/server/purchasing/core/catalogue';
 import { workspace as quoteApprovals } from '../../src/server/purchasing/approvals/service';
@@ -436,8 +437,30 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         } });
         advance = await purchase(advancePath, { version: advance.record.version, action: 'submit' });
         assert.equal(advance.record.state, 'requested');
-        const notice = await sql.query("SELECT 1 FROM communication_notices WHERE recipient_id=$1 AND notice_kind='purchase_advance'", [financeID]);
+        const notice = await sql.query(`SELECT id, version FROM communication_notices
+            WHERE project_id=$1 AND recipient_id=$2 AND notice_kind='purchase_advance'`, [project, financeID]);
         assert.equal(notice.rowCount, 1);
+        const readInbox = (path: string, token = finance, version?: number) => handleInbox(new Request('http://fixture.invalid/api/v1/inbox' + path, {
+            headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+            ...(version === undefined ? {} : { method: 'POST', body: JSON.stringify({ version }) }),
+        }));
+        const unread = async () => (await readInbox('/unread-count')).json();
+        const { total: unreadBefore } = await unread();
+        const listing = await (await readInbox('?status=unread')).json();
+        assert.equal(unreadBefore, listing.total);
+        const card = listing.items.find((row: { id: string }) => row.id === notice.rows[0].id);
+        assert.equal(card.link, `/dashboard?screen=purchase-advances&project=${project}&package=${packageID}`);
+        const queue = await get(handlePurchasing, '/purchase-advances?offset=0', finance);
+        assert.ok(queue.rows.some((row: { id: string }) => row.id === advance.record.id));
+        const nextPage = await get(handlePurchasing, '/purchase-advances?offset=50', finance);
+        assert.deepEqual(nextPage.rows, []);
+
+        assert.equal((await readInbox('/' + card.id, buyer)).status, 404);
+        assert.equal((await readInbox('/unread-count', '')).status, 401);
+        assert.equal((await readInbox('/unread-count?recipient=' + buyerID)).status, 422);
+        assert.equal((await readInbox('/' + card.id + '/read', finance, card.version)).status, 200);
+        assert.deepEqual(await unread(), { total: unreadBefore - 1 });
+        assert.equal((await readInbox('/' + card.id + '/read', finance, card.version)).status, 409);
         advance = await purchase(advancePath, { version: advance.record.version, action: 'approve' }, finance);
         assert.equal(advance.record.state, 'approved');
         const disbursement = { version: advance.record.version, action: 'disburse', reason,

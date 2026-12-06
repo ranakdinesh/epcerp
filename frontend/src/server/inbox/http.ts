@@ -8,6 +8,8 @@ const json = (value: unknown, status = 200) => Response.json(value,{status,heade
 export async function handleInbox(request: Request): Promise<Response> {
     try {
         const url = new URL(request.url), parts = url.pathname.replace(/^\/api\/v1/,'').split('/').filter(Boolean), token = /^Bearer ([^\s]+)$/i.exec(request.headers.get('authorization') ?? '')?.[1] ?? '';
+        if (parts.length === 2 && parts[1] === 'unread-count' && request.method === 'GET')
+            return json(await inbox.unreadCount(token, url.searchParams));
         await inbox.authorize(token);
         if (parts.length === 1 && request.method === 'GET') return json(await inbox.list(token,url.searchParams));
         if (url.searchParams.size) invalid('query','Unsupported notice query');

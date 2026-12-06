@@ -30,7 +30,7 @@ function NoticePanel({id,close,onSaved}:{id:string;close:()=>void;onSaved:()=>vo
  useEffect(()=>{const c=new AbortController();load<Workspace>(`/api/inbox/${id}`,c.signal).then(v=>{setWs(v);setError("")}).catch(e=>{if(!c.signal.aborted)setError(e instanceof Error?e.message:"Unable to load notice")});return()=>c.abort()},[id,reload]);
  async function receipt(action:"read"|"acknowledge"){
   if(!ws)return;setBusy(true);setError("");setNotice("");
-  try{const r=await fetch(`/api/inbox/${id}/${action}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({version:ws.notice.version})}),v=await r.json();if(!r.ok){setError(message(v,"Unable to record receipt"));return}setWs(v);setNotice(action==="read"?"Notice marked read.":"Notice acknowledged.");onSaved()}
+  try{const r=await fetch(`/api/inbox/${id}/${action}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({version:ws.notice.version})}),v=await r.json();if(!r.ok){setError(message(v,"Unable to record receipt"));return}setWs(v);setNotice(action==="read"?"Notice marked read.":"Notice acknowledged.");onSaved();window.dispatchEvent(new Event("inbox-updated"))}
   catch{setError("Unable to reach the inbox. Reload the notice to check whether the receipt committed before trying again.")}
   finally{setBusy(false)}
  }
