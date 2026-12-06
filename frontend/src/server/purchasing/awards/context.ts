@@ -5,11 +5,14 @@ import { AppError } from '../../errors';
 import { list } from '../bo/repository';
 import { approved, commercial } from '../approvals/service';
 import { revisions } from '../quotations/repository';
+import type { Quote } from '../quotations/types';
 import type { Attempt, ApprovalLine, CommercialPrice } from '../approvals/types';
 import { invalid } from '../core/validation';
 export type Candidate = {
     bo_id: string;
     attempt: Attempt;
+    quote: Quote | undefined;
+    lump_sum: boolean;
     lines: {
         demand_id: string;
         approval: ApprovalLine;
@@ -35,6 +38,7 @@ export async function candidates(db: DB, p: string): Promise<Candidate[]> { cons
     }
     const prices = await commercial(db, p, bo.id, false), quotes = await revisions(db, p, bo.id);
     for (const a of attempts) {
+        const quote = quotes.find(q => q.document_id === a.document_id && q.revision === a.revision);
         const lines: Candidate['lines'] = [];
         for (const l of a.lines) {
             const b = bo.lines.find(b => b.id === l.line_id && b.demand_id && b.item_id === l.item.id);
@@ -43,14 +47,14 @@ export async function candidates(db: DB, p: string): Promise<Candidate[]> { cons
             const price = prices.find(p => p.attempt_id === a.id && p.line_id === l.line_id && p.item_id === l.item.id)?.price;
             if (!price)
                 invalid('price', 'Current approved item pricing is unavailable');
-            const q = quotes.find(q => q.document_id === a.document_id && q.revision === a.revision), ql = q?.lines.find(v => v.line_id === l.line_id);
+            const ql = quote?.lines.find(v => v.line_id === l.line_id);
             let warranty = ql?.coverage_type ?? '';
             if (ql?.warranty_months != null)
                 warranty += ' · ' + ql.warranty_months + ' months';
             if (ql?.notes)
                 warranty += ' · ' + ql.notes;
-            lines.push({ demand_id: b.demand_id, approval: l, price, delivery_days: q?.delivery_days ?? 0, payment_terms: q?.payment_terms ?? '', warranty });
+            lines.push({ demand_id: b.demand_id, approval: l, price, delivery_days: quote?.delivery_days ?? 0, payment_terms: quote?.payment_terms ?? '', warranty });
         }
-        out.push({ bo_id: bo.id, attempt: a, lines });
+        out.push({ bo_id: bo.id, attempt: a, quote, lines, lump_sum: quote?.amount_mode === 'total_only' && lines.length > 0 && lines.every(line => line.approval.quoted === '') });
     }
 } return out; }

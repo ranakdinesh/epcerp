@@ -17,7 +17,24 @@ export function guard(s: Source) { if (!s.available || s.blockers.length)
     invalid('source', 'Resolve current supplier, Finance, technical and project blockers before preparing or releasing the PO'); for (const v of [s.project_id, s.package_id, s.sourcing_id, s.supplier.id, s.technical.case_id, s.technical.approval_file_id, s.item_id])
     id(v); if (s.sourcing_version < 1 || s.technical.version < 1 || s.technical.revision < 1 || !s.technical.qap_approved || !s.technical.conditions_closed || !s.loi_reference || !s.financial_reference || !isoDate(s.loi_date) || !isoDate(s.technical.approval_date) || !s.technical.reference || !s.supplier.name || !s.supplier.address || !s.description || !s.uom || !/^[A-Z]{3}$/.test(s.currency))
     invalid('source', 'Actual released commercial, supplier and approved technical evidence is incomplete'); if (s.delivery_days < 1 || s.delivery_days > 3650 || !s.payment_terms || !s.warranty || !s.loi_terms)
-    invalid('terms', 'Actual approved delivery, payment, warranty and LOI terms are required'); const q = value('quantity', s.quantity, 4, true), base = value('base', s.base, 2); if (s.pricing_mode === 'unit_price') {
+    invalid('terms', 'Actual approved delivery, payment, warranty and LOI terms are required');
+    if (s.pricing_mode === 'group_total') {
+        if (!s.group_scope || s.group_scope.items.length < 2 || s.unit_price || s.base ||
+            s.discount || s.tax || s.freight || s.other && s.other !== '0')
+            invalid('pricing_mode', 'Use one approved total with the complete lump-sum scope');
+        id(s.group_scope.attempt_id);
+        value('total', s.total, 2, true);
+        for (const item of s.group_scope.items) {
+            id(item.package_id);
+            id(item.item_id);
+            value('quantity', item.quantity, 4, true);
+            if (!item.description || !item.uom || !item.warranty || !item.technical.qap_approved ||
+                !item.technical.conditions_closed || !isoDate(item.technical.approval_date))
+                invalid('source', 'Record current technical approval for every item');
+        }
+        return;
+    }
+    const q = value('quantity', s.quantity, 4, true), base = value('base', s.base, 2); if (s.pricing_mode === 'unit_price') {
     const rate = value('unit_price', s.unit_price, 4);
     if (q.multiply(rate).fixed() !== base.fixed())
         invalid('base', 'Exact approved unit rate and quantity do not match the basic amount');
@@ -51,7 +68,7 @@ export function validate(q: Command) { q = { ...q, reason: text('reason', q.reas
     invalid('client_decision', 'Only client decision accepts signed approval evidence'); return q; }
 export function details(raw: Details, s: Source, today: string) { const d = { ...raw }; for (const [field, n, required] of [['issuer_name', 200, true], ['issuer_address', 2000, true], ['issuer_tax_reference', 80, false], ['issuer_registration', 120, false], ['issuer_email', 254, false], ['bill_to', 2000, true], ['delivery_address', 2000, true]] as const)
     d[field] = text(field, d[field], n, required); if (d.issuer_email && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(d.issuer_email))
-    invalid('issuer_email', 'Use a valid email address'); if (!isoDate(d.date) || d.date < s.loi_date || d.date < s.technical.approval_date || d.date > today)
+    invalid('issuer_email', 'Use a valid email address'); if (!isoDate(d.date) || d.date < s.loi_date || d.date < s.technical.approval_date || s.group_scope?.items.some(item => d.date < item.technical.approval_date) || d.date > today)
     invalid('date', 'PO date must be between LOI/client approval and today'); return d; }
 export function fiscalYear(date: string) { if (!isoDate(date))
     invalid('date', 'Use a valid PO date'); return Number(date.slice(0, 4)) - (Number(date.slice(5, 7)) < 4 ? 1 : 0); }

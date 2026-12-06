@@ -12,7 +12,8 @@ export const amount = (field: string, value: string) => format(scaled(field, val
 export const rate = (value: string) => format(scaled('unit_price', value, 4, 18), 4);
 export function mode(value: string) { value = value || 'unit_price'; if (!['unit_price', 'line_total'].includes(value))
     invalid('pricing_mode', 'Choose unit rate or direct line total'); return value; }
-export function total(o: Pick<Offer, 'pricing_mode' | 'line_total' | 'unit_price' | 'discount' | 'tax' | 'freight' | 'other'>, quantity: string) { const q = scaled('quantity', quantity, 4, 19, true), m = mode(o.pricing_mode ?? ''); let base: bigint; if (m === 'line_total') {
+export function total(o: Pick<Offer, 'group_total' | 'pricing_mode' | 'line_total' | 'unit_price' | 'discount' | 'tax' | 'freight' | 'other'>, quantity: string) { const q = scaled('quantity', quantity, 4, 19, true); if (o.pricing_mode === 'group_total')
+    return amount('group_total', o.group_total ?? ''); const m = mode(o.pricing_mode ?? ''); let base: bigint; if (m === 'line_total') {
     if (o.unit_price)
         invalid('unit_price', 'Use only the direct line total');
     base = scaled('line_total', o.line_total ?? '', 2, 16);

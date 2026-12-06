@@ -13,6 +13,8 @@ import * as holds from './holds/service';
 import * as quotations from './quotations/service';
 import * as approvals from './approvals/service';
 import * as awards from './awards/service';
+import * as groupOrders from './group-orders/service';
+import { renderSaved as renderGroupOrder } from './group-orders/pdf';
 import * as workflow from './workflow/service';
 import * as sourcing from './sourcing/service';
 import * as technical from './technical/service';
@@ -106,6 +108,11 @@ export async function handlePurchasing(request: Request) {
                 return json(await awards.workspace(token, p));
             if (m === 'POST')
                 return json(await awards.execute(token, p, await body(request, ['attempt_id', 'doer_id', 'resolver_id', 'planned_date', 'reason'])));
+        }
+        if (area === 'purchase-awards' && n === 5 && sub === 'draft-po' && m === 'GET') {
+            query(q);
+            const file = await groupOrders.draft(token, p, id);
+            return binary(file.data, file.filename);
         }
         if (area === 'vendor-lois') {
             query(q);
@@ -313,6 +320,12 @@ export async function handlePurchasing(request: Request) {
                 }
             }
             if (sub === 'purchase-orders') {
+                if (n === 6 && parts[5] === 'pdf' && m === 'GET') {
+                    const order = await orders.document(token, p, id);
+                    if (!order.source_snapshot.group_scope)
+                        return json({ detail: 'This download is for lump-sum purchase orders.' }, 404);
+                    return binary(await renderGroupOrder(order), (order.number || 'draft-po-' + order.id) + '.pdf');
+                }
                 if (n === 6 && parts[5] === 'document' && m === 'GET')
                     return json(await orders.document(token, p, id));
                 if (n === 7 && parts[5] === 'files' && m === 'GET') {

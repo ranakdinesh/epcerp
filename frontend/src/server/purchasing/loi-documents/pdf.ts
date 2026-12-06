@@ -29,9 +29,15 @@ export async function render(c: Content, version: number) {
         p.paragraph('Client: ' + c.Client + ' | Group: ' + c.Group, false, 9.5);
         p.paragraph('LETTER OF INTENT', true, 15);
         p.paragraph('Quotation: ' + c.Quote + ' | Currency: ' + c.Currency, false, 9);
+        if (c.LumpSum) {
+            p.table([{ title: 'S. No.', width: 31 }, { title: 'Description / make', width: 380 }, { title: 'Qty.', width: 55 }, { title: 'Unit', width: 45 }],
+                c.Items.map((i, n) => [String(n + 1), itemDetails(i).join('\n'), i.Quantity, i.UOM]));
+            p.paragraph('All-inclusive group total ' + c.Currency + ' ' + t.total, true);
+        } else {
         p.table([{ title: 'S. No.', width: 31 }, { title: 'Description / make', width: 230 }, { title: 'Qty.', width: 48 }, { title: 'Unit', width: 35 }, { title: 'Rate', width: 79 }, { title: 'Basic amount', width: 92 }], c.Items.map((i, n) => [String(n + 1), itemDetails(i).map(v => '• ' + v).join('\n'), i.Quantity, i.UOM, i.Price.pricing_mode === 'line_total' ? 'Line-total quote' : c.Currency + ' ' + i.Price.unit_price, c.Currency + ' ' + i.Price.base]));
         for (const [label, key] of [['Sub-total (basic)', 'base'], ['Discount', 'discount'], ['GST / tax', 'tax'], ['Freight / other charges', 'charges'], ['Grand total', 'total']] as const)
             p.paragraph(label + ': ' + c.Currency + ' ' + t[key], key === 'total', 9.5);
+        }
         if (c.Currency === 'INR') {
             const [w, f] = t.total.split('.');
             p.paragraph('Amount in words: Rupees ' + words(BigInt(w)) + (BigInt(f) ? ' and ' + words(BigInt(f)) + ' Paise' : '') + ' Only.', false, 9);

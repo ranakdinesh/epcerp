@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fork } from 'node:child_process';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import sharp from 'sharp';
 import { handleAuth } from '../../src/server/auth/http';
 import { initializeAuth } from '../../src/server/auth/bootstrap';
@@ -22,7 +22,13 @@ import { indiaDate } from '../../src/server/personal-tasks/validation';
 import { project as createProject } from '../server-inbox/fixtures';
 import { definition } from '../server-master/catalogue-fixtures';
 
-test('purchase workflow enforces vendor verification, advance evidence and client inspection clearance', { skip: !process.env.EPCERP_DATABASE_URL }, async () => {
+after(async () => { if (process.env.EPCERP_DATABASE_URL) await pool().end(); });
+
+const workflows = [
+    { groupTotal: false, name: 'purchase workflow enforces vendor verification, advance evidence and client inspection clearance' },
+    { groupTotal: true, name: 'a Finance-approved lump sum flows through LOI, client sign-off, PO release and recorded email' },
+];
+for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EPCERP_DATABASE_URL }, async () => {
     assert.match(new URL(process.env.EPCERP_DATABASE_URL!).pathname, /^\/epcerp_auth_qa_purchase_/);
     const sql = pool(), previousStorage = process.env.VTPL_STORAGE_ENDPOINT;
     const storage = fork(new URL('./object-fixture.mjs', import.meta.url), [], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
@@ -81,7 +87,7 @@ test('purchase workflow enforces vendor verification, advance evidence and clien
         } finally {
             await sql.query('UPDATE client_purchase_rules SET is_active=false,version=version+1 WHERE id=$1', [rule]);
         }
-        const vendors = await Promise.all([1, 2, 3].map(i => master('/suppliers', { code: prefix + i, name: 'QA vendor ' + prefix + i, data: {} })));
+        const vendors = await Promise.all([1, 2, 3].map(i => master('/suppliers', { code: prefix + i, name: 'QA vendor ' + prefix + i, data: { phone: '987650000' + i, contact_address: 'Synthetic vendor address' } })));
         const vendor = vendors[0];
         assert.equal((await status(finance, vendor.id)).can_generate_purchase_order, false);
 
@@ -115,8 +121,9 @@ test('purchase workflow enforces vendor verification, advance evidence and clien
         await assert.rejects(createPreparation(randomUUID()), /already has purchase items/);
 
         const boID = randomUUID(), lineID = randomUUID(), groupID = randomUUID(), boPath = '/purchase-bo/' + boID;
+        const secondLine = randomUUID(), lineIDs = groupTotal ? [lineID, secondLine] : [lineID];
         const date = indiaDate(new Date()), due = indiaDate(new Date(Date.now() + 30 * 86400000));
-        let bo = await purchase(boPath, { name: 'Synthetic BO', version: 0, lines: [{ id: lineID, item_id: item.id, quantity: '1', required_date: due, reference: '', notes: '' }] });
+        let bo = await purchase(boPath, { name: 'Synthetic BO', version: 0, lines: lineIDs.map((id, index) => ({ id, item_id: index ? alternateItem.id : item.id, quantity: index ? '3' : '1', required_date: due, reference: '', notes: '' })) });
         const managerID = randomUUID(), managerName = 'qa' + managerID.replaceAll('-', '').slice(0, 16);
         const grants = ['projects.purchase_workflow.view', 'projects.purchase_workflow.read', 'projects.purchase_bo.read'];
         const createRole = (name: string, permission_codes: string[]) => post(handleAuth, '/roles', { name, permission_codes });
@@ -168,7 +175,7 @@ test('purchase workflow enforces vendor verification, advance evidence and clien
         bo = await purchase(boPath + '/complete', { version: bo.version }, managerToken);
         assert.equal(bo.lines[0].demand_id, demandID);
         const groupsPath = boPath + '/indent-groups';
-        let grouping = await purchase(groupsPath, { action: 'create_group', version: 0, bo_version: bo.version, groups: [{ id: groupID, name: 'Synthetic group', line_ids: [lineID], vendor_ids: [] }] });
+        let grouping = await purchase(groupsPath, { action: 'create_group', version: 0, bo_version: bo.version, groups: [{ id: groupID, name: 'Synthetic group', line_ids: lineIDs, vendor_ids: [] }] });
         grouping = await purchase(groupsPath, { action: 'set_vendors', version: grouping.record.version, bo_version: bo.version, group_id: groupID, vendor_ids: vendors.map(v => v.id) });
         const documentsPath = '/projects/' + project + boPath + '/indent-documents';
         let documents = await post(handlePurchasing, documentsPath, { action: 'generate', group_id: groupID, vendor_id: vendor.id, group_version: grouping.record.version, bo_version: bo.version, version: 0 });
@@ -187,10 +194,12 @@ test('purchase workflow enforces vendor verification, advance evidence and clien
             return response.json();
         };
         const projectProgress = async () => (await readPurchase('/purchase-fms/projects/' + project)).project;
+        const quoteLines = lineIDs.map(line_id => ({ line_id, unit_price: groupTotal ? null : '10', discount_pct: '0', tax_pct: groupTotal ? '0' : '18',
+            compliant: true, coverage_type: 'warranty', warranty_months: 12 }));
         const firstQuote = {
             document_id: doc.id, reference: 'QA quote', document_not_provided: true, no_document_reason: 'Synthetic manually received quotation',
             received_date: date, valid_until: due, currency: 'INR', freight: '0', other_charges: '0', delivery_days: 14, delivery_terms: 'Ex works', payment_terms: 'Net 30',
-            lines: [{line_id: lineID, unit_price: '10', discount_pct: '0', tax_pct: '18', compliant: true, warranty_months: 12}],
+            ...(groupTotal ? { amount_mode: 'total_only', total_amount: '500.00' } : {}), lines: quoteLines,
         };
         const remaining = [];
         for (const other of vendors.slice(1)) {
@@ -213,7 +222,7 @@ test('purchase workflow enforces vendor verification, advance evidence and clien
         for (const indent of remaining) {
             receipt = await purchase(quotePath, {version: receipt.record.version, quote: {
                 ...firstQuote, document_id: indent.id, reference: 'QA overall quote',
-                amount_mode: 'total_only', total_amount: '200', lines: [{line_id: lineID, unit_price: null, line_total: '200', compliant: true, warranty_months: 12}],
+                amount_mode: 'total_only', total_amount: '200', lines: quoteLines.map(line => ({ ...line, unit_price: null, line_total: groupTotal ? null : '200' })),
             }});
         }
         assert.equal(receipt.ready_to_freeze, true);
@@ -226,7 +235,7 @@ test('purchase workflow enforces vendor verification, advance evidence and clien
         await assert.rejects(purchase(quotePath, {version: frozen.record.version, quote: {
             document_id: doc.id, reference: 'Frozen revision', document_not_provided: true, no_document_reason: 'Synthetic revision',
             received_date: date, valid_until: due, currency: 'INR', freight: '0', other_charges: '0', delivery_days: 14, delivery_terms: 'Ex works', payment_terms: 'Net 30',
-            lines: [{line_id: lineID, unit_price: '10', discount_pct: '0', tax_pct: '18', compliant: true, warranty_months: 12}],
+            ...(groupTotal ? { amount_mode: 'total_only', total_amount: '500.00' } : {}), lines: quoteLines,
         }}), /Unfreeze negotiations/);
         const reopened = await changeFreeze('unfreeze', frozen.record.version);
         assert.equal(reopened.frozen, false);
@@ -243,12 +252,13 @@ test('purchase workflow enforces vendor verification, advance evidence and clien
         const budget = await saveBudget(finance, project, { action: 'save', version: 0, reason, data: {
             total: '1000', currency: 'INR', owner_id: buyerID, notes: reason,
             heads: [{ id: head, parent_id: null, name: 'Purchase', kind: 'purchase', amount: '1000', owner_id: buyerID, is_active: true }],
-            allocations: [{ id: randomUUID(), bo_id: boID, line_id: lineID, head_id: head, amount: '1000', owner_id: buyerID, is_active: true }],
+            allocations: groupTotal ? [] : [{ id: randomUUID(), bo_id: boID, line_id: lineID, head_id: head, amount: '1000', owner_id: buyerID, is_active: true }],
+            ...(groupTotal ? { pricing_mode: 'lump_sum' } : {}),
         } });
         await saveBudget(finance, project, { action: 'approve', version: budget.record!.version, reason });
         approval = await purchase(approvalPath + '/review', {
             version: approval.version, attempt_id: approval.attempts[0].id, selected_quote_key: quoteKey,
-            decisions: [{ line_id: lineID, decision: 'accept', comment: reason }],
+            decisions: lineIDs.map(line_id => ({ line_id, decision: 'accept', comment: reason })),
         }, finance);
         assert.equal(approval.ready, true);
         assert.equal((await status(finance, vendor.id)).can_generate_purchase_order, false);
@@ -259,40 +269,103 @@ test('purchase workflow enforces vendor verification, advance evidence and clien
             body: JSON.stringify({ version: vendor.version, name: vendor.name, data: { qualification: 'unverified', registration_reference: 'QA registration', contact: 'QA contact', location: 'QA address' }, reason }),
         }));
         assert.equal(profile.status, 200);
-        const indentData = { currency: 'INR', doer_id: buyerID, resolver_id: financeID, lines: [{ demand_id: bo.lines[0].demand_id, quantity: '1', budget: '100', full_kit: 'QA full kit' }], documents: 'Synthetic supporting references' };
-        let indent = await purchase('/purchase-indents', { data: indentData, version: 1 });
-        for (const action of ['submit', 'review', 'release'])
-            indent = await purchase('/purchase-indents/' + indent.id + '/actions', { action, version: indent.version, evidence: reason, line_ids: action === 'release' ? [bo.lines[0].demand_id] : [] });
-        let workflow = await purchase('/purchase-workflow', { indent_id: indent.id, demand_id: bo.lines[0].demand_id });
-        const packageID = workflow.package.id, packagePath = '/purchase-workflow/' + packageID;
-        workflow = await purchase(packagePath + '/assignments', { version: workflow.package.version, rows: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(number => ({ number, team: 'QA', doer_id: buyerID, resolver_id: financeID, planned_date: due })) });
-        const sourcingPath = packagePath + '/sourcing';
-        let sourcing = await purchase(sourcingPath, { version: 0, action: 'configure', approver_id: financeID });
-        const approved = sourcing.approved_evidence[0], price = approved.price;
-        sourcing = await purchase(sourcingPath, { version: 1, action: 'rfq', supplier_id: vendor.id, due_date: due, rfq_terms: 'QA terms' });
-        const offer = sourcing.case.offers[0].id;
-        await purchase(sourcingPath, { version: 2, action: 'dispatch', offer_id: offer, sent_date: date, channel: 'manual', dispatch_reference: 'QA RFQ' });
-        await purchase(sourcingPath, { version: 3, action: 'quote', offer_id: offer, quote_reference: approved.quote_reference, evidence_reference: approved.evidence_reference, valid_until: due, pricing_mode: price.pricing_mode, unit_price: price.unit_price, discount: price.discount, tax: price.tax, freight: price.allocated_charges, other: '0', delivery_days: 14, payment_terms: 'Net 30', warranty: '12 months', compliant: true, compliance_notes: reason });
-        await purchase(sourcingPath, { version: 4, action: 'propose', offer_id: offer, loi_terms: 'QA LOI terms' });
-        await purchase(sourcingPath, { version: 5, action: 'decide', approve: true }, finance);
-        sourcing = await purchase(sourcingPath, { version: 6, action: 'release', sent_date: date, channel: 'manual', dispatch_reference: 'QA LOI' });
-        assert.equal(sourcing.case.state, 'released');
+        let packageIDs: string[];
+        const fullProjectPath = '/projects/' + project;
+        const download = async (path: string) => {
+            const response = await handlePurchasing(new Request('http://fixture.invalid/api/v1' + fullProjectPath + path,
+                { headers: { Authorization: 'Bearer ' + buyer } }));
+            if (!response.ok) throw Error(await response.text());
+            assert.equal(response.headers.get('content-type'), 'application/pdf');
+            const data = Buffer.from(await response.arrayBuffer());
+            assert.equal(data.subarray(0, 5).toString(), '%PDF-');
+            return data;
+        };
+        if (groupTotal) {
+            const attemptID = approval.attempts[0].id;
+            const awards = await readPurchase(fullProjectPath + '/purchase-awards');
+            assert.equal(awards.rows[0].lump_sum, true);
+            assert.equal(awards.rows[0].blocker, '');
+            await download('/purchase-awards/' + attemptID + '/draft-po');
+            const handoff = await purchase('/purchase-awards', { attempt_id: attemptID, doer_id: buyerID, resolver_id: financeID, planned_date: due });
+            packageIDs = handoff.Packages.map((pkg: { id: string }) => pkg.id);
+            assert.equal(packageIDs.length, 2);
+            const sourcingPath = '/purchase-workflow/' + packageIDs[0] + '/sourcing';
+            const sourcing = await readPurchase(fullProjectPath + sourcingPath);
+            const dispatched = { version: sourcing.case.version, action: 'release', sent_date: date, channel: 'email', dispatch_reference: 'Synthetic LOI email' };
+            await assert.rejects(purchase(sourcingPath, dispatched), /Review the current group LOI PDF/);
+            const loiPath = '/vendor-lois/' + attemptID;
+            const loi = await post(handlePurchasing, fullProjectPath + loiPath, { reference: 'QA group LOI', date, format: 'general', notes: '' });
+            await download(loiPath + '/files/' + loi.id);
+            await post(handlePurchasing, fullProjectPath + loiPath + '/files/' + loi.id + '/complete-review',
+                { details_correct: true, prices_correct: true, format_correct: true });
+            await purchase(sourcingPath, dispatched);
+            for (const packageID of packageIDs) {
+                const item = await readPurchase(fullProjectPath + '/purchase-workflow/' + packageID + '/sourcing');
+                assert.equal(item.case.loi_reference, 'QA group LOI');
+                assert.equal(item.case.state, 'released');
+                assert.equal(item.case.offers[0].group_total, '500.00');
+                assert.equal(item.case.offers[0].unit_price, '');
+            }
+        } else {
+            const indentData = { currency: 'INR', doer_id: buyerID, resolver_id: financeID, lines: [{ demand_id: bo.lines[0].demand_id, quantity: '1', budget: '100', full_kit: 'QA full kit' }], documents: 'Synthetic supporting references' };
+            let indent = await purchase('/purchase-indents', { data: indentData, version: 1 });
+            for (const action of ['submit', 'review', 'release'])
+                indent = await purchase('/purchase-indents/' + indent.id + '/actions', { action, version: indent.version, evidence: reason, line_ids: action === 'release' ? [bo.lines[0].demand_id] : [] });
+            let workflow = await purchase('/purchase-workflow', { indent_id: indent.id, demand_id: bo.lines[0].demand_id });
+            packageIDs = [workflow.package.id];
+            const packagePath = '/purchase-workflow/' + packageIDs[0];
+            workflow = await purchase(packagePath + '/assignments', { version: workflow.package.version, rows: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(number => ({ number, team: 'QA', doer_id: buyerID, resolver_id: financeID, planned_date: due })) });
+            const sourcingPath = packagePath + '/sourcing';
+            let sourcing = await purchase(sourcingPath, { version: 0, action: 'configure', approver_id: financeID });
+            const approved = sourcing.approved_evidence[0], price = approved.price;
+            sourcing = await purchase(sourcingPath, { version: 1, action: 'rfq', supplier_id: vendor.id, due_date: due, rfq_terms: 'QA terms' });
+            const offer = sourcing.case.offers[0].id;
+            await purchase(sourcingPath, { version: 2, action: 'dispatch', offer_id: offer, sent_date: date, channel: 'manual', dispatch_reference: 'QA RFQ' });
+            await purchase(sourcingPath, { version: 3, action: 'quote', offer_id: offer, quote_reference: approved.quote_reference, evidence_reference: approved.evidence_reference, valid_until: due, pricing_mode: price.pricing_mode, unit_price: price.unit_price, discount: price.discount, tax: price.tax, freight: price.allocated_charges, other: '0', delivery_days: 14, payment_terms: 'Net 30', warranty: '12 months', compliant: true, compliance_notes: reason });
+            await purchase(sourcingPath, { version: 4, action: 'propose', offer_id: offer, loi_terms: 'QA LOI terms' });
+            await purchase(sourcingPath, { version: 5, action: 'decide', approve: true }, finance);
+            sourcing = await purchase(sourcingPath, { version: 6, action: 'release', sent_date: date, channel: 'manual', dispatch_reference: 'QA LOI' });
+            assert.equal(sourcing.case.state, 'released');
 
-        const technicalPath = packagePath + '/technical', pdf = Buffer.from('%PDF-1.7\nSynthetic evidence\n%%EOF');
-        let tech = await purchase(technicalPath, { version: 0, action: 'configure' });
-        const upload = (purpose: string) => uploadTechnical(buyer, project, packageID, { version: tech.case.version, purpose, reason, name: 'qa.pdf', media_type: 'application/pdf', data: pdf });
-        const technicalDoc = await upload('document');
-        for (const doc of tech.case.documents.filter((doc: { required: boolean }) => doc.required))
-            tech = await purchase(technicalPath, { version: tech.case.version, action: 'document', document: { ...doc, status: 'received', received_date: date, file_id: technicalDoc.id, notes: reason } });
-        tech = await purchase(technicalPath, { version: tech.case.version, action: 'team_review', approve: true, remarks: reason }, finance);
-        const transmittal = await upload('transmittal');
-        tech = await purchase(technicalPath, { version: tech.case.version, action: 'submit', submission: { reference: 'QA transmittal', date, target_date: due, authority: 'QA client', file_id: transmittal.id } });
-        const stamped = await upload('client_approval');
-        tech = await purchase(technicalPath, { version: tech.case.version, action: 'client_approval', approval: { status: 'approved', reference: 'QA client approval', date, approver_name: 'QA client', approver_designation: 'Engineer', file_id: stamped.id, closure_file_id: '', remarks: reason }, qap_approved: true, conditions_closed: false });
-        assert.equal(tech.ready, true);
-
+        }
+        const [packageID] = packageIDs;
+        const packagePath = '/purchase-workflow/' + packageID;
         const orderPath = packagePath + '/purchase-orders';
-        let po = await purchase(orderPath, { version: 0, action: 'prepare', details: { date, issuer_name: 'QA EPC', issuer_address: 'QA office', issuer_tax_reference: '', issuer_registration: '', issuer_email: '', bill_to: 'QA buyer', delivery_address: 'QA site' } });
+        const orderDetails = { date, issuer_name: 'QA EPC', issuer_address: 'QA office', issuer_tax_reference: '', issuer_registration: '',
+            issuer_email: '', bill_to: 'QA buyer', delivery_address: 'QA site' };
+        if (groupTotal) {
+            await assert.rejects(purchase(orderPath, { version: 0, action: 'prepare', details: orderDetails }), /technical|source/i);
+            await assert.rejects(purchase(packagePath + '/acceptance', { version: 0, action: 'record', response: {
+                status: 'pending', dispatched_date: date, dispatch_reference: 'Synthetic premature email',
+            } }), /released PO/i);
+        }
+        const pdf = Buffer.from('%PDF-1.7\nSynthetic evidence\n%%EOF');
+        for (const packageID of packageIDs) {
+            const technicalPath = '/purchase-workflow/' + packageID + '/technical';
+            let tech = await purchase(technicalPath, { version: 0, action: 'configure' });
+            const upload = (purpose: string) => uploadTechnical(buyer, project, packageID, { version: tech.case.version, purpose, reason, name: 'qa.pdf', media_type: 'application/pdf', data: pdf });
+            const technicalDoc = await upload('document');
+            for (const doc of tech.case.documents.filter((doc: { required: boolean }) => doc.required))
+                tech = await purchase(technicalPath, { version: tech.case.version, action: 'document', document: { ...doc, status: 'received', received_date: date, file_id: technicalDoc.id, notes: reason } });
+            tech = await purchase(technicalPath, { version: tech.case.version, action: 'team_review', approve: true, remarks: reason }, finance);
+            const transmittal = await upload('transmittal');
+            tech = await purchase(technicalPath, { version: tech.case.version, action: 'submit', submission: { reference: 'QA transmittal', date, target_date: due, authority: 'QA client', file_id: transmittal.id } });
+            const stamped = await upload('client_approval');
+            tech = await purchase(technicalPath, { version: tech.case.version, action: 'client_approval', approval: { status: 'approved', reference: 'QA client approval', date, approver_name: 'QA client', approver_designation: 'Engineer', file_id: stamped.id, closure_file_id: '', remarks: reason }, qap_approved: true, conditions_closed: false });
+            assert.equal(tech.ready, true);
+
+        }
+
+        let po = await purchase(orderPath, { version: 0, action: 'prepare', details: orderDetails });
+        if (groupTotal) {
+            assert.equal(po.order.source_snapshot.total, '500.00');
+            assert.equal(po.order.source_snapshot.unit_price, '');
+            assert.equal(po.order.source_snapshot.group_scope.items.length, 2);
+            assert.equal(po.actions.includes('release'), false);
+            await download(orderPath + '/pdf');
+            await assert.rejects(purchase('/purchase-workflow/' + packageIDs[1] + '/purchase-orders',
+                { version: 0, action: 'prepare', details: orderDetails }), /source/i);
+        }
         assert.equal(po.order.source_snapshot.supplier_verification, '');
         po = await purchase(orderPath, { version: po.order.version, action: 'submit_client', submission: { date, reference: 'QA PO submission' } });
         const signed = await uploadSignedOrder(buyer, project, packageID, po.order.version, 'qa-signed.pdf', 'application/pdf', pdf);
@@ -325,6 +398,22 @@ test('purchase workflow enforces vendor verification, advance evidence and clien
         assert.equal(po.order.supplier_verification_at_release, verified.fingerprint);
 
         const acceptancePath = packagePath + '/acceptance';
+        if (groupTotal) {
+            const issued = await download(orderPath + '/pdf');
+            assert.ok(issued.length > 5000);
+            const response = { status: 'pending', dispatched_date: date, dispatch_reference: 'Synthetic sent email message ID' };
+            const dispatch = await purchase(acceptancePath, { version: 0, action: 'record', response });
+            assert.equal(dispatch.record.response.dispatched_date, date);
+            assert.equal(dispatch.record.response.dispatch_reference, response.dispatch_reference);
+            assert.equal(dispatch.source.group_item_count, 2);
+            assert.equal(dispatch.record.order_snapshot.total, '500.00');
+            assert.equal((await sql.query('SELECT count(*)::integer AS count FROM purchase_orders WHERE project_id=$1', [project])).rows[0].count, 1);
+            const reservations = (await sql.query('SELECT count(*)::integer AS count,sum(amount)::text AS amount FROM purchase_sourcing_allocations WHERE project_id=$1 AND is_active', [project])).rows[0];
+            assert.deepEqual(reservations, { count: 2, amount: '0.00' });
+            const progress = await projectProgress();
+            assert.ok(progress.completed_steps.includes(9));
+            return;
+        }
         const response = { status: 'accepted', accepted_date: date, signatory_name: 'QA vendor', document_reference: 'QA acknowledgement', remarks: '' };
         await assert.rejects(purchase(acceptancePath, { version: 0, action: 'record', response }), /dispatch date/);
         await purchase(acceptancePath, { version: 0, action: 'record', response: {
@@ -400,6 +489,5 @@ test('purchase workflow enforces vendor verification, advance evidence and clien
             delete process.env.VTPL_STORAGE_ENDPOINT;
         else
             process.env.VTPL_STORAGE_ENDPOINT = previousStorage;
-        await sql.end();
     }
 });
