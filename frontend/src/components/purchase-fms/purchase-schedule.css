@@ -98,3 +98,19 @@
 @media (max-width: 960px) {
   .purchase-actual-row > .purchase-schedule-date { grid-column: 1 / -1; }
 }
+
+.purchase-tat-context { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.purchase-project-workspace .purchase-schedule .purchase-tat-views > button[aria-pressed="true"] { box-shadow: inset 0 -3px var(--go-blue); }
+.purchase-tat-milestones { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.purchase-tat-card { min-width: 0; border: 1px solid var(--go-line); border-radius: 12px; background: var(--go-panel); padding: 16px; }
+.purchase-tat-card-heading, .purchase-tat-list-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.purchase-tat-card h3 { margin: 0; font-weight: 700; }
+.purchase-tat-card-heading > span { font-size: 13px; font-weight: 600; color: var(--go-muted); }
+.purchase-tat-card p { margin: 4px 0 12px; color: var(--go-muted); font-size: 13px; }
+.purchase-tat-card dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.purchase-tat-card dt { font-size: 13px; color: var(--go-muted); }
+.purchase-tat-card dd { margin: 4px 0 0; font-weight: 700; overflow-wrap: anywhere; }
+.purchase-tat-filter { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; }
+@media (max-width: 720px) {
+  .purchase-tat-milestones { grid-template-columns: minmax(0, 1fr); }
+}

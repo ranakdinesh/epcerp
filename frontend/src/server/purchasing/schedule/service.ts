@@ -4,6 +4,7 @@ import { timeSQL, timestamp } from '../../inbox/repository';
 import { source as progressSource } from '../progress/source';
 import { vendorSelectionCompletedAt } from '../type-indents/service';
 import { tenderAwardPending } from '../core/tender-award';
+import { buildPurchaseTat } from './tat';
 import { purchaseActuals } from './actuals';
 import { lower } from '../../tenders/intake/receipts';
 import { correct } from '../../projects/access';
@@ -43,13 +44,20 @@ async function result(db: DB, user: Actor, project: Project) {
         const selection = await vendorSelectionCompletedAt(db, project.id);
         if (selection) completedAt.set(0, selection);
     }
+    const asOf = new Date();
     return {
         loa_date: project.loa_date,
         planned_completion_date: project.planned_completion_date,
         version: project.version,
         can_edit: canEdit(user, project),
         schedule,
-        actuals: purchaseActuals(completedAt, enabled, award, schedule, new Date()),
+        actuals: purchaseActuals(completedAt, enabled, award, schedule, asOf),
+        tat: buildPurchaseTat({
+            schedule, completedAt, asOf,
+            plannedProjectFinish: project.planned_completion_date || null,
+            actualProjectFinish: project.actual_end_date || null,
+            projectClosed: project.lifecycle_status === 'closed',
+        }),
     };
 }
 
