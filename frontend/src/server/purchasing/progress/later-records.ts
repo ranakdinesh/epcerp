@@ -1,5 +1,6 @@
 import type { DB } from '../../db';
 import { AppError } from '../../errors';
+import { dispatchStep } from '../dispatch/schedule';
 import { sameSource } from '../orders/policy';
 import type { Evidence } from './types';
 type Source = {
@@ -68,8 +69,24 @@ import { store as accountsStore } from '../accounts-acceptance/repository';
 import { source as accountsSource } from '../accounts-acceptance/context';
 import { guard as accountsGuard, accepted as accountsFinal } from '../accounts-acceptance/policy';
 export const reports = (db: DB, p: string, id: string) => owned(db, p, id, { number: 13, get: reportsStore.get, source: reportsSource, guard: reportsGuard, pending: r => r.report.status === 'pending', complete: reportsFinal, details: r => r.report.irn_number, obsolete: 'Report evidence does not match the current cleared inspection', incomplete: 'Stored IR / IRN issuance evidence is incomplete' });
-export const clearance = (db: DB, p: string, id: string) => owned(db, p, id, { number: 15, get: clearanceStore.get, source: clearanceSource, guard: clearanceGuard, pending: r => r.clearance.status === 'pending', complete: clearanceFinal, details: r => r.clearance.mdcc_ref });
-export const dispatch = (db: DB, p: string, id: string) => owned(db, p, id, { number: 16, get: dispatchStore.get, source: dispatchSource, guard: dispatchGuard, pending: r => r.dispatch.status === 'pending', complete: dispatchFinal, details: r => r.dispatch.lr_number });
+export async function clearance(db: DB, p: string, id: string): Promise<Evidence> {
+    const record = await clearanceStore.get(db, p, id);
+    const fact = await owned(db, p, id, {
+        number: 15, get: async () => record, source: clearanceSource, guard: clearanceGuard,
+        pending: r => r.clearance.status === 'pending', complete: clearanceFinal, details: r => r.clearance.mdcc_ref,
+    });
+    return fact.state === 'completed' && record ? { ...fact, recorded_at: record.updated_at } : fact;
+}
+export async function dispatch(db: DB, p: string, id: string): Promise<Evidence> {
+    const record = await dispatchStore.get(db, p, id);
+    const fact = await owned(db, p, id, {
+        number: dispatchStep, get: async () => record, source: dispatchSource, guard: dispatchGuard,
+        pending: r => r.dispatch.status === 'pending', complete: dispatchFinal, details: r => r.dispatch.lr_number,
+    });
+    return fact.state === 'completed' && record
+        ? { ...fact, actual_dispatch: { date: record.dispatch.dispatch_date, time: record.dispatch.dispatch_time } }
+        : fact;
+}
 export const receipts = (db: DB, p: string, id: string) => owned(db, p, id, { number: 17, get: receiptsStore.get, source: receiptsSource, guard: receiptsGuard, pending: r => r.receipt.status === 'pending' || r.receipt.status === 'in_transit', pendingDetails: r => r.deliveries?.length ? 'Partial site delivery recorded' : '', complete: receiptsFinal, details: r => r.receipt.arrival_date });
 export const engineer = (db: DB, p: string, id: string) => owned(db, p, id, { number: 19, get: engineerStore.get, source: engineerSource, guard: engineerGuard, matches: sameReceiptSource, pending: r => r.confirmation.status === 'pending', complete: engineerFinal, details: r => r.confirmation.engineer_name });
 export const accounts = (db: DB, p: string, id: string) => owned(db, p, id, { number: 20, get: accountsStore.get, source: accountsSource, guard: accountsGuard, pending: r => r.acceptance.status === 'pending', complete: accountsFinal, details: r => r.acceptance.officer_name });

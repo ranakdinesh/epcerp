@@ -11,6 +11,7 @@ export type Source = ClearanceSource & {
 export type Dispatch = {
     status: string;
     dispatch_date: string;
+    dispatch_time?: string;
     transporter_name: string;
     lr_number: string;
     lr_date: string;

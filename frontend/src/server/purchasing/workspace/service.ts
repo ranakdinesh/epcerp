@@ -4,10 +4,13 @@ import { transaction, type DB } from '../../db';
 import { actor, project, readable, portfolio, assignable, forbidden, type Actor } from '../core/access';
 import { invalid, trim, uuid } from '../core/validation';
 import { workspace, history } from './repository';
+import { purchaseDelays } from '../progress/delays';
 import { source } from '../progress/source';
-async function row(db: DB, a: Actor, id: string) { const p = await project(db, id, true), w = await workspace(db, id); if (!readable(a, p, w))
-    throw forbidden(); const progress = (await source(db, id)).register; return { ...(await tenderAwardPending(db, id) ? { tender_award_pending: true } : {}), id: p.id, project_number: p.project_number, name: p.name, project_manager_id: p.project_manager_id, lifecycle_status: p.lifecycle_status, is_active: p.is_active, purchase_manager_id: w.purchase_manager_id, ownership_version: w.version, can_assign: assignable(a, p), progress_percent: progress.percent, progress_status: 'purchase_stages_credit', recorded_packages: null, completed_steps: progress.completed, next_step: progress.next, pending_approval_groups: progress.pending, returned_groups: progress.returned, approved_groups: progress.approved }; }
-export async function context(token: string, p: string) { return transaction(async (db) => { const a = await actor(db, token); p = uuid(p); return { project: await row(db, a, p), history: await history(db, p) }; }); }
+async function row(db: DB, a: Actor, id: string, detail = false) { const p = await project(db, id, true), w = await workspace(db, id); if (!readable(a, p, w))
+    throw forbidden(); const { register: progress, source: snapshot } = await source(db, id); const delays = purchaseDelays(snapshot); return {
+        dispatch_delayed: delays.dispatch_delayed,
+        ...(detail ? delays : {}), ...(await tenderAwardPending(db, id) ? { tender_award_pending: true } : {}), id: p.id, project_number: p.project_number, name: p.name, project_manager_id: p.project_manager_id, lifecycle_status: p.lifecycle_status, is_active: p.is_active, purchase_manager_id: w.purchase_manager_id, ownership_version: w.version, can_assign: assignable(a, p), progress_percent: progress.percent, progress_status: 'purchase_stages_credit', recorded_packages: null, completed_steps: progress.completed, next_step: progress.next, pending_approval_groups: progress.pending, returned_groups: progress.returned, approved_groups: progress.approved }; }
+export async function context(token: string, p: string) { return transaction(async (db) => { const a = await actor(db, token); p = uuid(p); return { project: await row(db, a, p, true), history: await history(db, p) }; }); }
 export function filter(q: URLSearchParams) { for (const key of q.keys())
     if (!['page', 'page_size', 'search', 'sort', 'direction', 'enabled_only'].includes(key) || q.getAll(key).length !== 1)
         invalid('query', 'Unsupported query parameter'); const integer = (key: string, fallback: number) => { const s = q.get(key); if (s !== null && !/^[+-]?\d+$/.test(s))

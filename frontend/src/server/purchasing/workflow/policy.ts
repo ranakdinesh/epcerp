@@ -2,6 +2,8 @@ import { PurchaseError, invalid, trim, isoDate } from '../core/validation';
 import { id } from '../approvals/validation';
 import { indiaDate } from '../../personal-tasks/validation';
 import type { Member, Source, Package, Assignment, Step, Capabilities, Command } from './types';
+import { clockTime, dispatchStep } from '../dispatch/schedule';
+
 export const missing = () => new PurchaseError(404, 'Purchase package or source not found');
 export const forbidden = () => new PurchaseError(403, 'Purchase package permission or task scope denied');
 export const stale = () => new PurchaseError(409, 'Package changed; retain your draft, reload and review before saving');
@@ -43,6 +45,11 @@ export function assign(raw: Package, rows: Assignment[], members: Member[], acto
     const step = p.steps[row.number - 1];
     if (step.state === 'blocked')
         invalid('rows', 'Resolve the captured blocker before reassignment');
+    if (row.planned_time !== undefined) {
+        if (row.number !== dispatchStep || row.planned_time && !clockTime(row.planned_time))
+            invalid('planned_time', 'Use a planned Material Dispatch time in India Standard Time');
+        step.planned_time = row.planned_time || null;
+    }
     Object.assign(step, { team, doer_id: row.doer_id, resolver_id: row.resolver_id, planned_date: row.planned_date, updated_at: at, updated_by_id: actor });
 } return p; }
 export function command(raw: Package, number: number, c: Command, actor: string, caps: Capabilities, at: string) { const p = structuredClone(raw); if (p.steps.length !== 20)

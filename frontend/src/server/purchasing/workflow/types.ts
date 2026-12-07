@@ -28,6 +28,7 @@ export type Step = {
     doer_id: string | null;
     resolver_id: string | null;
     planned_date: string | null;
+    planned_time?: string | null;
     state: string;
     notes: string;
     block_reason: string;
@@ -59,6 +60,7 @@ export type Assignment = {
     doer_id: string;
     resolver_id: string;
     planned_date: string;
+    planned_time?: string;
 };
 export type Capabilities = {
     read: boolean;
