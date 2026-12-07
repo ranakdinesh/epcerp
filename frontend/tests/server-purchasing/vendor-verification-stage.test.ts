@@ -955,6 +955,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
                         confirmation:{status:'confirmed',confirmation_date:date,engineer_name:'Recorded legacy engineer',
                             designation:'',mbook_ref:'',work_package_ref:'',remarks:''}};
                     await db.query('ALTER TABLE purchase_engineer_confirmations DISABLE TRIGGER purchase_engineer_confirmations_guard');
+                    await db.query('ALTER TABLE purchase_engineer_confirmations DISABLE TRIGGER purchase_engineer_report_guard');
                     await db.query(`INSERT INTO purchase_engineer_confirmations
                         (id, project_id, package_id, grn_id, grn_version, revision, status, version, source_snapshot, data,
                          created_at, updated_at, created_by_id, updated_by_id)
@@ -963,6 +964,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
                     await engineerStore.event(db,null,engineer,'record','Historical PE test fixture',buyerID);
                     await db.query('SET CONSTRAINTS ALL IMMEDIATE');
                     await db.query('ALTER TABLE purchase_engineer_confirmations ENABLE TRIGGER purchase_engineer_confirmations_guard');
+                    await db.query('ALTER TABLE purchase_engineer_confirmations ENABLE TRIGGER purchase_engineer_report_guard');
                 });
                 assert.equal((await readPurchase(archivePath))[0].grn_number, 'QA-ARCHIVED-GRN');
                 const archive = await readPurchase(fullProjectPath + itemPath + '/grn');
@@ -984,11 +986,53 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             assert.ok(workspace.actions.includes('record'));
             assert.ok(workspace.source.receipt_id);
             assert.equal(workspace.source.grn_id, undefined);
-            const confirmation = {status:'confirmed',confirmation_date:date,engineer_name:'QA Engineer'};
+            const complete = (current: typeof workspace, token = buyer) => post(handlePurchasing, fullProjectPath + engineerPath + '/complete',
+                { version: current.record?.version ?? 0, receipt_version: current.source.receipt_version }, token);
+            const upload = async (current: typeof workspace, kind: 'report' | 'supporting', name: string) => {
+                const form = new FormData();
+                form.set('file', new Blob([new Uint8Array(pdf)], {type:'application/pdf'}), name);
+                form.set('reason', JSON.stringify({kind,version:current.record?.version??0,receipt_version:current.source.receipt_version}));
+                const response = await handlePurchasing(new Request('http://fixture.invalid/api/v1' + fullProjectPath + engineerPath + '/uploads',{
+                    method:'POST', headers:{Authorization:'Bearer '+buyer}, body:form,
+                }));
+                const result = await response.json();
+                assert.equal(response.status,200,JSON.stringify(result));
+                return result;
+            };
             const expectedVersion = workspace.record?.version ?? 0;
+            const confirmation = {status:'confirmed',confirmation_date:date,engineer_name:'QA Engineer'};
             await assert.rejects(purchase(engineerPath, {version:expectedVersion,action:'record',confirmation:{...confirmation,confirmation_date:'2000-01-01'}}), /material receipt/);
-            const confirmed = await purchase(engineerPath, {version:expectedVersion,action:'record',confirmation});
+            await assert.rejects(purchase(engineerPath, {version:expectedVersion,action:'record',confirmation}), /upload the site confirmation report/i);
+            await assert.rejects(complete(workspace), /upload the site confirmation report/i);
+            if (groupTotal && index === 1) {
+                workspace = await upload(workspace,'supporting','qa-supporting.pdf');
+                assert.equal(workspace.can_complete,false);
+                assert.equal(workspace.record.supporting_documents.length,1);
+                await assert.rejects(complete(workspace), /upload the site confirmation report/i);
+            }
+            workspace = await upload(workspace,'report','qa-site-confirmation.pdf');
+            assert.equal(workspace.record.confirmation.status,'pending');
+            assert.equal(workspace.can_complete,true);
+            assert.deepEqual(await download(engineerPath+'/files/'+workspace.record.report.id),pdf);
+            assert.ok(!(await projectProgress()).completed_steps.includes(19) || groupTotal && index === 1);
+            if (!groupTotal) {
+                const prepared = await readPurchase(fullProjectPath + itemPath);
+                await purchase(itemPath+'/assignments',{version:prepared.package.version,rows:[
+                    {number:19,team:'QA engineer',doer_id:financeID,resolver_id:buyerID,planned_date:due},
+                ]});
+                const asUnassigned = await readPurchase(fullProjectPath + engineerPath);
+                assert.equal(asUnassigned.can_complete,false);
+                await assert.rejects(complete(asUnassigned),/only the assigned Project Engineer/i);
+                const newAssignee = await get(handlePurchasing,fullProjectPath + engineerPath,finance);
+                assert.equal(newAssignee.can_complete,true);
+                workspace = newAssignee;
+            }
+            const confirmed = await complete(workspace, groupTotal ? buyer : finance);
             assert.equal(confirmed.record.confirmation.status,'confirmed');
+            assert.equal(confirmed.record.updated_by_id,groupTotal ? buyerID : financeID);
+            assert.equal(confirmed.record.confirmation.confirmation_date,date);
+            assert.equal(confirmed.can_complete,false);
+            await assert.rejects(complete(workspace, groupTotal ? buyer : finance),{status:409});
             assert.equal(confirmed.record.source_snapshot.receipt_id, workspace.source.receipt_id);
             const next = await readPurchase(fullProjectPath + itemPath + '/accounts-acceptance');
             assert.equal(next.source.available, true, JSON.stringify(next.source.blockers));

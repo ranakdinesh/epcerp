@@ -77,7 +77,7 @@ export const purchaseProcess: ProcessDefinition = {
   {"code": "PUR-15", "group": "INS2D \u00b7 Inspection to delivery", "number": 18, "sourceNumber": 15, "label": "Dispatch Clearance (Client)", "available": true, "evidence": ["Client email receipt date and user confirmation"], "team": "Client / project team"},
   {"code": "PUR-16", "group": "INS2D \u00b7 Inspection to delivery", "number": 19, "sourceNumber": 16, "label": "Material Dispatch", "available": true, "evidence": ["LR Docket upload and actual dispatch date"], "team": "Vendor / logistics"},
   {"code": "PUR-17", "group": "INS2D \u00b7 Inspection to delivery", "number": 20, "sourceNumber": 17, "label": "Received at Site", "available": true, "evidence": ["Received quantity and geotagged proof photos"], "team": "Site stores"},
-  {"code": "PUR-19", "group": "INS2D \u00b7 Inspection to delivery", "number": 21, "sourceNumber": 19, "label": "PE Site Confirmation", "available": true, "evidence": ["Project engineer site-inspection confirmation"], "team": "Project engineer"},
+  {"code": "PUR-19", "group": "INS2D \u00b7 Inspection to delivery", "number": 21, "sourceNumber": 19, "label": "PE Site Confirmation", "available": true, "evidence": ["Site confirmation report and assigned Project Engineer approval"], "team": "Project engineer"},
   {"code": "PUR-20", "group": "INS2D \u00b7 Inspection to delivery", "number": 22, "sourceNumber": 20, "label": "Accounts Acceptance Confirmation", "available": true, "evidence": ["Accounts acknowledgement of material acceptance"], "team": "Accounts"},
  ]
 };
