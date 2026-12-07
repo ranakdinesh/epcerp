@@ -52,5 +52,8 @@
   },
   "000136_pe_confirmation_report.up.sql": {
     "sha256": "7335a77eda4f978a5e8973d0618658f23fde8402ddc94f20dc317e179defcb69"
+  },
+  "000137_purchase_schedule_loa.up.sql": {
+    "sha256": "7b7716ff9c4bb97b3eba9fcd28d69561ed32bc7e56cd5506486b002b393c4673"
   }
 }

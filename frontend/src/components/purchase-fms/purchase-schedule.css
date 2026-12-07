@@ -1,0 +1,90 @@
+.purchase-schedule-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  border: 1px solid var(--go-line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--go-panel);
+}
+
+.purchase-schedule-summary > div { padding: 16px; min-width: 0; }
+.purchase-schedule-summary > div + div { border-inline-start: 1px solid var(--go-line); }
+.purchase-schedule-summary dt { font-size: 13px; color: var(--go-muted); }
+.purchase-schedule-summary dd { margin: 5px 0 0; font-weight: 700; }
+.purchase-schedule time span { white-space: nowrap; }
+
+.purchase-schedule-phases,
+.purchase-schedule-phase,
+.purchase-schedule-empty,
+.purchase-schedule-form {
+  border: 1px solid var(--go-line);
+  border-radius: 12px;
+  background: var(--go-panel);
+}
+
+.purchase-schedule-phases, .purchase-schedule-empty, .purchase-schedule-form { padding: 16px; }
+.purchase-schedule-phases h3, .purchase-schedule-steps h3 { margin: 0; font-weight: 700; }
+.purchase-schedule-phases p, .purchase-schedule-steps > p, .purchase-schedule-form p {
+  margin: 4px 0 12px;
+  color: var(--go-muted);
+  font-size: 13px;
+}
+.purchase-schedule-bar { display: flex; height: 10px; overflow: hidden; border-radius: 6px; background: var(--go-hover); }
+.purchase-schedule-bar > span { background: var(--go-blue); border-inline-end: 2px solid var(--go-panel); }
+.purchase-schedule-bar > span:nth-child(even) { opacity: .65; }
+.purchase-schedule-phase-links { display: flex; flex-wrap: wrap; gap: 6px 24px; list-style: none; margin: 10px 0 0; padding: 0; }
+.purchase-schedule-phase-links li { display: flex; align-items: baseline; gap: 8px; font-size: 13px; }
+.purchase-schedule-phase-links a { display: inline-flex; align-items: center; min-height: 44px; }
+.purchase-schedule-phase-links a, .purchase-schedule-task a { color: var(--go-blue); text-decoration: underline; text-underline-offset: .18em; }
+.purchase-schedule-phase-links span { color: var(--go-muted); }
+.purchase-schedule-phase { margin-top: 12px; scroll-margin-top: 72px; }
+.purchase-schedule-phase h4 { margin: 0; padding: 12px 16px; font-weight: 700; }
+.purchase-schedule-list { list-style: none; margin: 0; padding: 0; }
+.purchase-schedule-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(80px, .85fr) repeat(2, minmax(110px, 1fr));
+  gap: 8px 16px;
+  align-items: start;
+  padding: 12px 16px;
+  border-top: 1px solid var(--go-line);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.purchase-schedule-column-labels { background: var(--go-hover); font-weight: 600; font-size: 13px; }
+.purchase-schedule-task { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.purchase-schedule-task > span { min-width: 2ch; color: var(--go-muted); }
+.purchase-schedule-task a { overflow-wrap: anywhere; }
+.purchase-schedule-weight { display: flex; flex-direction: column; }
+.purchase-schedule-weight span { font-size: 13px; color: var(--go-muted); }
+.purchase-schedule-date-label { display: none; }
+.purchase-schedule-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.purchase-schedule-form fieldset { display: grid; gap: 12px; min-width: 0; }
+.purchase-schedule-form legend { font-weight: 700; }
+.purchase-schedule-form-fields { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.purchase-schedule-form label { display: block; font-size: 14px; font-weight: 600; }
+.purchase-schedule-form :is(input, textarea) {
+  display: block; width: 100%; min-width: 0; min-height: 44px; margin-top: 4px;
+  padding: 8px 12px; border: 1px solid var(--go-line); border-radius: 8px; background: var(--go-panel); font-weight: 400;
+}
+.purchase-schedule-button {
+  display: inline-flex; width: fit-content; align-items: center; min-height: 44px;
+  padding: 8px 14px; border-radius: 8px; font-size: 14px; font-weight: 600;
+  background: var(--action-color); color: var(--action-ink, #fff);
+}
+.purchase-schedule-secondary { background: var(--go-hover); color: var(--go-ink); }
+
+@media (max-width: 960px) {
+  .purchase-schedule-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .purchase-schedule-column-labels { display: none; }
+  .purchase-schedule-task, .purchase-schedule-weight { grid-column: 1 / -1; }
+  .purchase-schedule-weight { flex-direction: row; align-items: baseline; gap: 8px; }
+  .purchase-schedule-date-label { display: block; font-weight: 600; font-size: 12px; color: var(--go-muted); }
+  .purchase-schedule-task a { display: inline-block; padding-block: 4px; }
+}
+@media (max-width: 640px) {
+  .purchase-schedule-form-fields { grid-template-columns: minmax(0, 1fr); }
+  .purchase-schedule-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .purchase-schedule-summary > div:nth-child(3) { border-inline-start: 0; }
+  .purchase-schedule-summary > div:nth-child(n + 3) { border-top: 1px solid var(--go-line); }
+}
