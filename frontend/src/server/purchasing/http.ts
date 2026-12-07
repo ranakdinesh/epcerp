@@ -1,4 +1,5 @@
 import 'server-only';
+import { ProjectError } from '../projects/validation';
 import { AppError } from '../errors';
 import { PurchaseError, invalid, object, uuid, version } from './core/validation';
 import { json, body, query, binary, deliveryMultipart, multipart } from './http-input';
@@ -36,6 +37,7 @@ import * as engineerConfirmations from './engineer-confirmations/service';
 import * as accountsAcceptance from './accounts-acceptance/service';
 import * as loiDocuments from './loi-documents/service';
 import * as clientRules from './client-rules/service';
+import * as schedule from './schedule/service';
 import * as workspace from './workspace/service';
 import * as ownership from './workspace/ownership';
 import * as boPDF from './bo/pdf';
@@ -69,6 +71,10 @@ export async function handlePurchasing(request: Request) {
                 const p = parts[2];
                 if (n === 3 && m === 'GET')
                     return json(await workspace.context(token, p));
+                if (n === 4 && parts[3] === 'schedule') {
+                    if (m === 'GET') return json(await schedule.view(token, p));
+                    if (m === 'PATCH') return json(await schedule.save(token, p, await body(request, ['expected_version', 'loa_date', 'planned_completion_date', 'reason'], 16384)));
+                }
                 if (n === 4 && parts[3] === 'grn-archive' && m === 'GET')
                     return json(await grns.archive(token, p));
                 if (n === 4 && parts[3] === 'assignment-options' && m === 'GET')
@@ -477,7 +483,7 @@ export async function handlePurchasing(request: Request) {
     }
     catch (e) {
         if (e instanceof AppError)
-            return json({ detail: e instanceof PurchaseError && e.field ? [{ loc: ['body', e.field], msg: e.message, type: 'value_error' }] : e.message }, e.status);
+            return json({ detail: (e instanceof PurchaseError || e instanceof ProjectError) && e.field ? [{ loc: ['body', e.field], msg: e.message, type: 'value_error' }] : e.message }, e.status);
         console.error('Purchasing operation failed');
         return json({ detail: 'Internal server error' }, 500);
     }
