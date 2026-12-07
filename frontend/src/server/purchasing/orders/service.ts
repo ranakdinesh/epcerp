@@ -7,6 +7,7 @@ import { invalid } from '../core/validation';
 import { id } from '../sourcing/values';
 import { accessGuard, guard, missing, stale, sameOrderSource, clientCleared, fiscalYear, number, apply } from './policy';
 import { input } from './validation';
+import { notifyAccountsAtRelease } from './advance-notice';
 import { validateFile } from './evidence';
 import * as repo from './repository';
 import * as context from './context';
@@ -60,6 +61,8 @@ export async function execute(token: string, p: string, record: string, raw: Rec
     source.supplier_verification = verified.fingerprint;
     poNumber = number(before.details.date, await repo.nextNumber(db, fiscalYear(before.details.date)));
 } if (q.client_decision?.file_id)
-    await validateFile(db, before, q.client_decision.file_id); const next = apply(before, a, caps, q, source, now(), randomUUID(), poNumber), saved = await repo.save(db, next); await repo.event(db, before, saved, q.action, q.reason, a.id); return workspaceBound(db, a, p, record); }); }
+    await validateFile(db, before, q.client_decision.file_id); const next = apply(before, a, caps, q, source, now(), randomUUID(), poNumber), saved = await repo.save(db, next); const event = await repo.event(db, before, saved, q.action, q.reason, a.id);
+if (q.action === 'release') await notifyAccountsAtRelease(db, saved, event, a.id);
+return workspaceBound(db, a, p, record); }); }
 export async function document(token: string, p: string, record: string) { return transaction(async (db) => { const a = await context.actor(db, token); id(p); id(record); accessGuard(a, await context.access(db, a, p, record), 'read'); const o = await repo.get(db, p, record); if (!o?.is_active)
     throw missing(); await repo.documentEvent(db, o, a.id, now()); return o; }); }

@@ -29,12 +29,14 @@ export function validate(c: Capture, mode: 'create' | 'draft' | 'schedule', name
     if (complete || c.planned_duration_days) { duration = whole(c.planned_duration_days,'planned_duration_days',1); c.planned_duration_days=String(duration); }
     if (c.safety_buffer_days) c.safety_buffer_days=String(whole(c.safety_buffer_days,'safety_buffer_days',0));
     if (c.safety_buffer_percent && (!amount.test(c.safety_buffer_percent) || Number(c.safety_buffer_percent)>100)) invalid('safety_buffer_percent','Enter a percentage from 0 to 100');
-    for (const field of ['planned_start_date','planned_completion_date','loi_date','po_date','actual_start_date','actual_end_date','site_handover_date'] as const) if(c[field]) date(c[field],field);
+    for (const field of ['planned_start_date','planned_completion_date','loa_date','loi_date','po_date','actual_start_date','actual_end_date','site_handover_date'] as const) if(c[field]) date(c[field],field);
     if(c.actual_end_date && (!c.actual_start_date || c.actual_end_date<c.actual_start_date)) invalid('actual_end_date','Actual end requires an actual start and cannot precede it');
-    const basis: Record<string,string> = {manual:c.planned_start_date,loi_date:c.loi_date,po_date:c.po_date,site_handover_date:c.site_handover_date,actual_start_date:c.actual_start_date};
+    const basis: Record<string,string> = {manual:c.planned_start_date,loa_date:c.loa_date,loi_date:c.loi_date,po_date:c.po_date,site_handover_date:c.site_handover_date,actual_start_date:c.actual_start_date};
     c.schedule_start_basis ||= 'loi_date';
     if (!Object.hasOwn(basis,c.schedule_start_basis)) invalid('schedule_start_basis','Select a start date basis');
     const selected=basis[c.schedule_start_basis];
+    if (c.loa_date && c.planned_completion_date && c.loa_date > c.planned_completion_date)
+        invalid('planned_completion_date','Planned completion must be on or after the LOA date');
     if (!complete && (!selected || (!c.planned_duration_days && !c.planned_completion_date))) return c;
     if (!selected) invalid(c.schedule_start_basis==='manual'?'planned_start_date':c.schedule_start_basis,'The date matching the selected basis is required');
     c.planned_start_date ||= selected;
@@ -47,7 +49,7 @@ export function validate(c: Capture, mode: 'create' | 'draft' | 'schedule', name
 }
 export async function calculate(db: DB, input: Capture) {
     const c = { ...input }, calc=blankCalculation();
-    const selected: Record<string,string>={loi_date:c.loi_date,po_date:c.po_date,actual_start_date:c.actual_start_date,site_handover_date:c.site_handover_date};
+    const selected: Record<string,string>={loa_date:c.loa_date,loi_date:c.loi_date,po_date:c.po_date,actual_start_date:c.actual_start_date,site_handover_date:c.site_handover_date};
     calc.contractual_start=selected[c.schedule_start_basis] ?? c.planned_start_date;
     const gap=(a:string,b:string)=>a&&b?(date(a,'date')-date(b,'date'))/day:null;
     calc.contractual_start_gap=gap(c.actual_start_date,calc.contractual_start);calc.planned_start_gap=gap(c.actual_start_date,c.planned_start_date);

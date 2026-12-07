@@ -11,12 +11,77 @@ import { pool, transaction } from '../../src/server/db';
 import { currentReleasedFact } from '../../src/server/purchasing/sourcing/reader';
 import { handleMaster } from '../../src/server/master/http';
 import { save, change } from '../../src/server/purchasing/bo/service';
-import { calculate } from '../../src/server/purchasing/quotations/calculation';
+import { calculate, compare, quoteExclusions } from '../../src/server/purchasing/quotations/calculation';
+import type { Document, Quote } from '../../src/server/purchasing/quotations/types';
+import { decide, snapshot } from '../../src/server/purchasing/approvals/policy';
+import type { ApprovalQuote, Source } from '../../src/server/purchasing/approvals/types';
 import { input, normalizeMoney } from '../../src/server/purchasing/quotations/validation';
 import { handlePurchasing } from '../../src/server/purchasing/http';
 import { indiaDate } from '../../src/server/personal-tasks/validation';
 import { project as createProject } from '../server-inbox/fixtures';
 import { definition } from '../server-master/catalogue-fixtures';
+
+test('an unallocated multi-item quotation can be compared and approved at the vendor total', () => {
+    const today = '2026-12-06';
+    const ids = ['cable', 'control'];
+    const doc = {
+        id: 'indent', group_id: 'group', vendor_id: 'vendor', vendor_available: true,
+        data: { is_current: true, sent_date: today, scope_revision: 1, group_name: 'Cables',
+            vendor: { name: 'Vendor' }, lines: ids.map(id => ({ id, quantity: '1' })) },
+    } as Document;
+    const quote = {
+        document_id: doc.id, amount_mode: 'total_only', currency: 'INR', total_amount: '500000.00',
+        reference: 'Quote', received_date: today, valid_until: today, revision: 1,
+        lines: ids.map(line_id => ({ line_id, compliant: true, warranty_months: 48, coverage_type: 'guarantee',
+            pricing_mode: 'line_total', line_total: null, unit_price: null, discount_pct: '0.00', tax_pct: '0.00', notes: '' })),
+    } as Quote;
+    quote.calculation = calculate(quote, doc, today);
+    assert.deepEqual(quoteExclusions(quote, doc, today, 'INR'), []);
+    const [comparison] = compare([quote], [doc], today, 'INR');
+    assert.equal(comparison.rank, 1);
+    assert.equal(comparison.total, '500000.00');
+    assert.deepEqual(comparison.lines.map(line => line.landed), [null, null]);
+
+    const offer: ApprovalQuote = {
+        lowest: true, key: 'indent:1', document_id: doc.id, group_id: doc.group_id, group_name: 'Cables',
+        vendor_id: doc.vendor_id, vendor: 'Vendor', reference: quote.reference, revision: 1,
+        scope_revision: 1, terms: '', valid_until: today, eligible: comparison.eligible,
+        exclusions: comparison.exclusions, total: comparison.total,
+        lines: comparison.lines.map(line => ({
+            line_id: line.line_id, quantity: line.quantity, quoted: line.landed ?? '', coverage: 'guarantee',
+            months: 48, notes: '', item: { id: line.line_id, sku: line.line_id, description: 'Cable', uom: 'm', manufacturer: '', engineering_key: '' },
+            price: { pricing_mode: 'line_total', unit_price: '', base: '', discount_percent: '0.00',
+                tax_percent: '0.00', discount: '', tax: '', allocated_charges: '' },
+        })),
+    };
+    const source: Source = {
+        project_id: 'project', bo_id: 'bo', currency: 'INR', available: true, groups: [], quotes: [offer],
+        budget: { revision: 1, currency: 'INR', decision_id: 'budget',
+            allocations: ids.map(line_id => ({ bo_id: 'bo', line_id, amount: '240000.00' })) },
+    };
+    const submitted = snapshot(offer, source);
+    assert.equal(submitted.budget_issue, undefined);
+    assert.equal(submitted.budget_revision, 1);
+    assert.deepEqual(submitted.lines.map(line => [line.quoted, line.budget, line.difference]),
+        [['', '240000.00', undefined], ['', '240000.00', undefined]]);
+    const approved = decide(submitted, ids.map(line_id => ({ line_id, decision: 'accept', comment: '' })));
+    assert.equal(approved.state, 'approved');
+    assert.equal(approved.total, '500000.00');
+
+    const sharedBudget = { revision: 2, currency: 'INR', decision_id: 'shared-budget',
+        purchase_total: '900000.00', allocations: [] };
+    const lighting = { ...offer, key: 'lighting:1', group_id: 'lighting-group', group_name: 'Lighting',
+        total: '350000.00', lines: [{ ...offer.lines[0], line_id: 'light' }] };
+    for (const [group, bo_id] of [[offer, 'bo'], [lighting, 'another-bo']] as const) {
+        const draft = snapshot(group, { ...source, bo_id, budget: sharedBudget });
+        assert.equal(draft.budget_revision, 2);
+        assert.equal(draft.budget_issue, undefined);
+        assert.ok(draft.lines.every(line => line.budget === undefined));
+        assert.equal(decide(draft, group.lines.map(line => ({
+            line_id: line.line_id, decision: 'accept', comment: ''
+        }))).total, group.total);
+    }
+});
 
 test('vendor dispatch gates pricing and a sole Superadmin can submit and approve the resulting shortlist', {
     skip: !process.env.EPCERP_DATABASE_URL,
@@ -234,7 +299,35 @@ test('vendor dispatch gates pricing and a sole Superadmin can submit and approve
             },
         });
         await json(handleBudget, budgetPath, { action: 'approve', version: budget.record.version, reason: 'Fixture budget approval' });
+        const purchaseManager = randomUUID(), purchaseRole = randomUUID();
+        await sql.query(`INSERT INTO auth.users(id,username,email,password_hash,is_active,is_superuser)
+            SELECT $1,$2,$3,password_hash,true,false FROM auth.users WHERE id=$4`,
+        [purchaseManager, 'qa' + purchaseManager.replaceAll('-', ''), purchaseManager + '@fixture.invalid', actor]);
+        await sql.query("INSERT INTO auth.roles(id,name,description,is_active) VALUES($1,$2,'Purchasing notice fixture',true)",
+            [purchaseRole, 'Purchase QA ' + purchaseRole]);
+        await sql.query('INSERT INTO auth.user_roles(user_id,role_id) VALUES($1,$2)', [purchaseManager, purchaseRole]);
+        await sql.query(`INSERT INTO auth.role_permissions(role_id,permission_id)
+            SELECT $1,id FROM auth.permissions WHERE code = ANY($2::text[])`,
+        [purchaseRole, ['communication.inbox.read', 'projects.purchase_workflow.view', 'projects.purchase_workflow.read',
+            'projects.group_comparisons.view', 'projects.group_comparisons.read']]);
+        await sql.query(`INSERT INTO purchase_fms_workspaces(project_id,purchase_manager_id,created_by_id,updated_by_id)
+            VALUES($1,$2,$3,$3) ON CONFLICT(project_id) DO UPDATE SET purchase_manager_id=EXCLUDED.purchase_manager_id,version=purchase_fms_workspaces.version+1`,
+        [project, purchaseManager, actor]);
         const reviewed = await json(handlePurchasing, reviewPath, decision);
+        const purchaseNotices = (await sql.query(`SELECT recipient_id,title,link FROM communication_notices
+            WHERE project_id=$1 AND notice_kind='quotation' AND decision_action='accounts_decision'`, [project])).rows;
+        assert.deepEqual(new Set(purchaseNotices.map(notice => notice.recipient_id)), new Set([actor,purchaseManager]));
+        assert.equal(purchaseNotices.length, 2);
+        assert.ok(purchaseNotices.every(notice => notice.title.startsWith('Finance approved quotation') &&
+            notice.link.includes('step=PUR-04') && notice.link.includes('bo=' + bo)));
+        const tasks = (await sql.query('SELECT kind,state FROM purchase_quotation_work_tasks WHERE attempt_id=$1',
+            [reviewed.attempts[0].id])).rows;
+        assert.ok(tasks.some(task => task.kind === 'finance'));
+        assert.ok(tasks.some(task => task.kind === 'executive'));
+        assert.ok(tasks.every(task => task.state === 'completed'));
+        const completedQueue = await json(handlePurchasing, '/quotation-approvals');
+        assert.equal(completedQueue.rows.find((row: { attempt_id: string }) => row.attempt_id === reviewed.attempts[0].id)?.state, 'approved');
+
         assert.equal(reviewed.attempts[0].effective_state, 'approved');
         assert.equal(reviewed.attempts[0].reviewed_by_id, actor);
         const decisionId = reviewed.attempts[0].decision_id;

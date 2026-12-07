@@ -2,11 +2,14 @@ export type Evidence = {
     number: number;
     state: string;
     details: string;
+    recorded_at?: string;
+    actual_dispatch?: { date: string; time?: string };
 };
 export type Coordination = {
     number: number;
     state: string;
     planned_date: string;
+    planned_time?: string | null;
     block_reason: string;
     doer_id: string;
     resolver_id: string;

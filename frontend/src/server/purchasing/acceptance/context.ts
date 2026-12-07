@@ -21,4 +21,6 @@ catch (e) {
         return out;
     }
     throw e;
-} out.order = { id: o.id, project_id: o.project_id, package_id: o.package_id, version: o.version, number: o.number, date: o.details.date, supplier_id: o.source_snapshot.supplier.id, supplier_name: o.source_snapshot.supplier.name, description: o.source_snapshot.description, quantity: o.source_snapshot.quantity, uom: o.source_snapshot.uom, currency: o.source_snapshot.currency, total: o.source_snapshot.total, payment_terms: o.source_snapshot.payment_terms, delivery_days: o.source_snapshot.delivery_days, warranty: o.source_snapshot.warranty, released_at: o.released_at!, released_by_id: o.released_by_id }; return out; }
+} if (o.source_snapshot.group_scope)
+    out.group_item_count = o.source_snapshot.group_scope.items.length;
+    out.order = { id: o.id, project_id: o.project_id, package_id: o.package_id, version: o.version, number: o.number, date: o.details.date, supplier_id: o.source_snapshot.supplier.id, supplier_name: o.source_snapshot.supplier.name, description: o.source_snapshot.description, quantity: o.source_snapshot.quantity, uom: o.source_snapshot.uom, currency: o.source_snapshot.currency, total: o.source_snapshot.total, payment_terms: o.source_snapshot.payment_terms, delivery_days: o.source_snapshot.delivery_days, warranty: o.source_snapshot.warranty, released_at: o.released_at!, released_by_id: o.released_by_id }; return out; }

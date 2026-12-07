@@ -3,6 +3,8 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID }
 import { rows, transaction, type DB } from "../db";
 import { AuthError } from "./domain";
 import { sha256 } from "./security";
+import { escapeHTML, mailReady, sendTransactionalEmail } from "../email/brevo";
+export { mailReady } from "../email/brevo";
 
 export function publicURL() {
   const value = process.env.EPCERP_PUBLIC_URL ?? "https://erp.vishaltechnopower.in";
@@ -10,9 +12,6 @@ export function publicURL() {
   const local = ["development", "test"].includes(process.env.EPCERP_ENVIRONMENT ?? "") && u.protocol === "http:" && ["localhost", "127.0.0.1"].includes(u.hostname);
   if ((!local && u.protocol !== "https:") || u.username || u.password || u.search || u.hash || !["", "/"].includes(u.pathname)) throw new Error("Invalid EPCERP_PUBLIC_URL");
   return u.origin;
-}
-export function mailReady() {
-  return process.env.EPCERP_EMAIL_DELIVERY_ENABLED === "true" && !!process.env.EPCERP_BREVO_API_KEY && !!(process.env.EPCERP_EMAIL_SENDER_EMAIL || process.env.EPCERP_RECOVERY_SENDER_EMAIL);
 }
 export function requireMail() {
   if (!mailReady()) throw new AuthError(503, "Email delivery is not enabled or configured. Contact your administrator.");
@@ -35,19 +34,13 @@ export function openMail(payload: Buffer, hash: string) {
   if (sha256(plain) !== hash) throw new Error("Invalid mail integrity");
   return plain;
 }
-const escapeHTML = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 export async function sendEmail(recipient: string, subject: string, message: string) {
   requireMail();
-  const sender = process.env.EPCERP_EMAIL_SENDER_EMAIL || process.env.EPCERP_RECOVERY_SENDER_EMAIL!;
-  const response = await fetch("https://api.brevo.com/v3/smtp/email", {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
-    headers: { "api-key": process.env.EPCERP_BREVO_API_KEY!, "Content-Type": "application/json" },
-    body: JSON.stringify({ sender: { email: sender, name: process.env.EPCERP_EMAIL_SENDER_NAME || process.env.EPCERP_RECOVERY_SENDER_NAME || "Vishal Technopower | epcERP" },
-      to: [{ email: recipient }], subject, textContent: message,
-      htmlContent: `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#0f172a"><h2>Vishal Technopower · epcERP</h2><h3>${escapeHTML(subject)}</h3><div style="white-space:pre-wrap;line-height:1.7">${escapeHTML(message)}</div><p>Keep your credentials private.</p></body></html>` }),
+  const result = await sendTransactionalEmail(recipient, {
+    subject, textContent: message,
+    htmlContent: `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#0f172a"><h2>Vishal Technopower · epcERP</h2><h3>${escapeHTML(subject)}</h3><div style="white-space:pre-wrap;line-height:1.7">${escapeHTML(message)}</div><p>Keep your credentials private.</p></body></html>`,
   });
-  await response.body?.cancel();
-  if (!response.ok) throw new AuthError(503, "Email delivery failed. Please retry.");
+  if (!result.accepted) throw new AuthError(503, "Email delivery failed. Please retry.");
 }
 export async function cancelStaleMail(db: DB, userID?: string) {
   await db.query(`UPDATE auth.auth_credential_emails e SET state=CASE WHEN e.attempts>=5 THEN 'failed' ELSE 'cancelled' END,payload=NULL,updated_at=clock_timestamp(),updated_by_id=NULL

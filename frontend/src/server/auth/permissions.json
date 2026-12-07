@@ -666,7 +666,7 @@
   },
   {
     "code": "projects.purchase_engineer_confirmations.write",
-    "description": "Record and revise assigned engineer confirmation against current issued GRN",
+    "description": "Record and revise assigned engineer confirmation against the completed site receipt",
     "group": "purchasing"
   },
   {

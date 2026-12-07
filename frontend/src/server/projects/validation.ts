@@ -26,7 +26,7 @@ export function filter(params: URLSearchParams) {
     if (status !== 'active' && status !== 'inactive') invalid('status', 'Choose Active or Inactive');
     return { page, size, active: status === 'active', search: trim(raw) };
 }
-export const captureFields = ['purchase_enabled','actual_end_date','short_name','project_type','site_name','site_state','site_city','scope_summary','contract_value','currency','loi_number','po_number','schedule_start_basis','planned_start_date','planned_completion_date','loi_date','po_date','actual_start_date','site_handover_date','planned_duration_days','safety_buffer_percent','safety_buffer_days','remarks'] as const;
+export const captureFields = ['purchase_enabled','actual_end_date','short_name','project_type','site_name','site_state','site_city','scope_summary','contract_value','currency','loi_number','po_number','schedule_start_basis','planned_start_date','planned_completion_date','loa_date','loi_date','po_date','actual_start_date','site_handover_date','planned_duration_days','safety_buffer_percent','safety_buffer_days','remarks'] as const;
 export type Capture = Record<Exclude<typeof captureFields[number], 'purchase_enabled'>, string> & { purchase_enabled: boolean; operations_manager_id: string; schedule_calculation: Calculation };
 export type Calculation = { contractual_start: string; contractual_start_gap: number|null; planned_start_gap: number|null; calendar_days: number|null; weekend_days: number|null; holiday_days: number|null; completion_days: number|null; reserved_buffer_days: number|null; execution_days: number|null };
 export function capture(value: Record<string, unknown>): Capture {

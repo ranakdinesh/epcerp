@@ -1,39 +1,107 @@
 "use client";
-import {PurchaseSectionHeader} from "./purchase-layout";
-import {useEffect,useId,useState,type SubmitEvent} from "react";
-import {PlusIcon} from "@heroicons/react/24/outline";
-import {DataGrid,GridAction} from "@/components/ui/data-grid";
-import {RecordDrawer} from "@/components/ui/record-drawer";
-import {ValidatedForm,ValidatedInput,ValidatedLabel,ValidatedSelect,ValidatedTextarea} from "@/components/ui/validated-controls";
-import {displayServerErrors} from "@/components/ui/server-field-errors";
-import {UserIdentity} from "@/components/personal-profile";
-import {indiaDate} from "./acceptance-model";
-import {accountsCommand,accountsLabels,accountsMoneyPattern,type AccountsData,type AccountsRecord,type AccountsSource,type AccountsStatus} from "./accounts-model";
-const button="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50";
-const primary=`${button} border-transparent bg-blue-700 text-white`;
-const input="mt-2 block min-h-11 w-full rounded-lg border border-slate-300 bg-white p-3";
-export function AccountsWorkspace({project,packageId}:{project:string;packageId:string}){
- const url=`/api/projects/${project}/purchase-workflow/${packageId}/accounts-acceptance`;
- const [data,setData]=useState<AccountsData|null>(null),[error,setError]=useState(""),[reload,setReload]=useState(0),[action,setAction]=useState<"record"|"revise"|null>(null),[view,setView]=useState(false),[notice,setNotice]=useState("");
- useEffect(()=>{const c=new AbortController();fetch(url,{cache:"no-store",signal:c.signal}).then(async r=>{const body=await r.json();if(!r.ok)throw Error(typeof body.detail==="string"?body.detail:"Cannot load Accounts acceptance");if(!c.signal.aborted){setData(body);setError("");}}).catch(e=>{if(!c.signal.aborted){setData(null);setError(e.message);}});return()=>c.abort();},[url,reload]);
- if(!data)return <section>{error?<p role="alert">{error}</p>:<p role="status">Loading Accounts Acceptance…</p>}<button className={button} onClick={()=>setReload(n=>n+1)}>Retry</button></section>;
- const record=data.record,canWrite=data.actions.includes("record");
- return <section className="space-y-4"><PurchaseSectionHeader title="Accounts acceptance" description={<>Record final Accounts acceptance, actual booked amount and optional voucher reference. Accepted decisions notify the Director.</>}>{canWrite&&!record&&<button className={`${primary} w-full sm:w-auto`} onClick={()=>setAction("record")}><PlusIcon className="h-5 w-5"/>Add Accounts Acceptance</button>}</PurchaseSectionHeader>
- {notice&&<p role="status">{notice}</p>}{data.source.blockers.length>0&&<p role="alert">{data.source.blockers.join("; ")}</p>}{data.task_only&&<p className="text-sm">Your assigned Accounts Acceptance task only; Finance authority is required to record a decision.</p>}
- <AccountsSourceDetails source={data.source}/>
- {record?<><DataGrid<AccountsRecord> label="Accounts acceptance records" rows={[record]} columns={[{key:"number",label:"GRN",value:r=>r.source_snapshot.grn_number},{key:"status",label:"Status",value:r=>accountsLabels[r.acceptance.status]},{key:"engineer",label:"Accounts officer",value:r=>r.acceptance.officer_name||"Pending"},{key:"date",label:"Acceptance date",value:r=>r.acceptance.acceptance_date||"Pending"},{key:"amount",label:"Booked amount",value:r=>`${r.acceptance.booked_amount} ${r.source_snapshot.currency}`}]} actions={()=><><GridAction kind="view" label="View Accounts Acceptance" onClick={()=>setView(true)}/>{canWrite&&<GridAction kind="edit" label="Edit Accounts Acceptance" onClick={()=>setAction("record")}/>}</>}/>
- {data.actions.includes("revise")&&<button className={button} onClick={()=>setAction("revise")}>Start accounts revision</button>}
- {record.acceptance.status==="accepted"&&<p className="text-sm">Accepted Finance evidence is retained. Corrections require an explicit revision and notify the Director.</p>}
-</>:<p>No Accounts acceptance has been recorded for this package.</p>}
- {action&&<AccountsEditor key={`${record?.version??0}:${action}`} data={data} action={action} url={url} close={()=>setAction(null)} saved={next=>{setData(next);setAction(null);setNotice("Accounts acceptance saved.");}}/>}
- {view&&record&&<RecordDrawer title="Accounts Acceptance details" wide onClose={()=>setView(false)}><AccountsDetails record={record}/></RecordDrawer>}
- </section>;
+
+import { useEffect, useState, type SubmitEvent } from "react";
+import { ValidatedForm, ValidatedInput, ValidatedLabel } from "@/components/ui/validated-controls";
+import { serverErrorMessage } from "@/components/ui/server-field-errors";
+import { accountsCompletionCommand, type AccountsData, type AccountsRecord } from "./accounts-model";
+import { read } from "./data";
+import { PurchaseSectionHeader } from "./purchase-layout";
+
+const primary = "min-h-12 w-full rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white disabled:opacity-50 sm:w-auto";
+const secondary = "min-h-12 w-full rounded-lg border px-4 py-2 font-semibold disabled:opacity-50 sm:w-auto";
+
+function RecordedAcceptance({ record }: { record: AccountsRecord }) {
+  return <dl className="grid gap-3 text-sm sm:grid-cols-[max-content_1fr]">
+    <dt className="font-semibold">Completed by</dt><dd>{record.acceptance.officer_name}</dd>
+    <dt className="font-semibold">Recorded on</dt>
+    <dd><time dateTime={record.updated_at}>{new Date(record.updated_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</time></dd>
+    {record.acceptance.voucher_ref && <><dt className="font-semibold">Voucher reference</dt>
+      <dd className="break-words">{record.acceptance.voucher_ref}</dd></>}
+    {record.acceptance.notes && <><dt className="font-semibold">Notes</dt>
+      <dd className="whitespace-pre-wrap break-words">{record.acceptance.notes}</dd></>}
+  </dl>;
 }
-function AccountsSourceDetails({source:s}:{source:AccountsSource}){return <section className="space-y-2 rounded-xl border p-4 text-sm"><h3 className="font-semibold">Current engineer confirmation source</h3><div className="grid gap-2 sm:grid-cols-2"><p>PO: {s.number||"Pending"}</p><p>Supplier: {s.supplier_name||"Pending"}</p><p className="break-words">{s.description}</p><p>GRN: {s.grn_number||"Pending"} · {s.grn_date||"Pending"}</p><p>Received: {s.received_qty} {s.uom}</p><p>Accepted: {s.accepted_qty} {s.uom}</p><p>Engineer: {s.engineer_name||"Pending"} · {s.confirmation_date||"Pending"}</p><p>Engineer revision: {s.engineer_revision||"Pending"} · Version {s.engineer_version||"Pending"}</p><p>Currency: {s.currency||"Pending"} (inherited from PO)</p></div><p>Delegated Finance acceptance is final and notifies the Director. This record does not post a ledger entry or cash payment.</p></section>;}
-const accountsFields=[{name:"acceptance_date",label:"Actual acceptance date",date:true},{name:"officer_name",label:"Accounts officer name",max:300},{name:"voucher_ref",label:"Voucher reference",max:200},{name:"booked_amount",label:"Booked amount",max:15},{name:"notes",label:"Accounts notes",max:4000}] as const;
-function AccountsDetails({record}:{record:AccountsRecord}){const d=record.acceptance;return <section className="space-y-4 text-sm"><AccountsSourceDetails source={record.source_snapshot}/><dl className="grid gap-3 sm:grid-cols-2"><div><dt className="font-semibold">Status</dt><dd>{accountsLabels[d.status]}</dd></div>{accountsFields.map(f=><div key={f.name} className="min-w-0"><dt className="font-semibold">{f.label}</dt><dd className="mt-1 whitespace-pre-wrap break-words">{d[f.name]||"Not recorded"}</dd></div>)}</dl><p>Created by <UserIdentity id={record.created_by_id} name="Accounts creator"/> · {new Date(record.created_at).toLocaleString()}</p><p>Updated by <UserIdentity id={record.updated_by_id} name="Accounts recorder"/> · {new Date(record.updated_at).toLocaleString()} · Version {record.version} · Revision {record.revision}</p></section>;}
-function AccountsEditor({data,action,url,close,saved}:{data:AccountsData;action:"record"|"revise";url:string;close:()=>void;saved:(data:AccountsData)=>void}){
- const formId=useId(),r=data.record?.acceptance;const [status,setStatus]=useState<AccountsStatus>(r?.status??"pending"),[busy,setBusy]=useState(false),[error,setError]=useState("");const accepted=status==="accepted";
- async function submit(event:SubmitEvent<HTMLFormElement>){event.preventDefault();const form=event.currentTarget;setBusy(true);setError("");try{const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(accountsCommand(data.record?.version??0,action,new FormData(form)))});const body=await response.json();if(!response.ok){if(!displayServerErrors(form,body))setError(typeof body.detail==="string"?body.detail:"Cannot save engineer. Your draft is retained; review current source and version before retrying.");return;}saved(body);}catch{setError("Cannot save engineer. Your draft is retained; check saved state before retrying.");}finally{setBusy(false);}}
- return <RecordDrawer title={action==="revise"?"Start accounts revision":data.record?"Edit Accounts Acceptance":"Add Accounts Acceptance"} wide onClose={close} footer={<div className="flex justify-end gap-3"><button type="button" className={button} disabled={busy} onClick={close}>Cancel</button><button type="submit" form={formId} className={primary} disabled={busy}>{busy?"Saving…":action==="revise"?"Start revision":"Save changes"}</button></div>}><ValidatedForm id={formId} onSubmit={submit} className="space-y-5"><AccountsSourceDetails source={data.source}/>{action==="revise"?<p className="text-sm">Return acceptance to pending against the current engineer evidence and notify the Director. Prior Finance details, voucher references and actor history remain available.</p>:<fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2"><ValidatedLabel className="block text-sm font-semibold">Accounts status<ValidatedSelect name="status" required value={status} onChange={e=>setStatus(e.target.value as AccountsStatus)} className={input}>{Object.entries(accountsLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</ValidatedSelect></ValidatedLabel>{accountsFields.map(f=><ValidatedLabel key={f.name} className={`block text-sm font-semibold ${f.name==="notes"?"sm:col-span-2":""}`}>{f.label}{f.name==="notes"?<ValidatedTextarea name={f.name} maxLength={4000} defaultValue={r?.notes??""} className={input}/>:<ValidatedInput name={f.name} type={"date" in f?"date":"text"} required={accepted&&["acceptance_date","officer_name"].includes(f.name)} min={f.name==="acceptance_date"?data.source.confirmation_date:undefined} max={"date" in f?indiaDate():undefined} maxLength={"max" in f?f.max:undefined} defaultValue={r?.[f.name]??(f.name==="booked_amount"?"0":"")} pattern={f.name==="booked_amount"?accountsMoneyPattern:undefined} inputMode={f.name==="booked_amount"?"decimal":undefined} className={input}/>}</ValidatedLabel>)}</fieldset>}<ValidatedLabel className="block text-sm font-semibold">Reason<ValidatedTextarea name="reason" required disabled={busy} maxLength={2000} className={input}/></ValidatedLabel>{error&&<p role="alert">{error}</p>}</ValidatedForm></RecordDrawer>;
+
+export function AccountsWorkspace({ project, packageId }: { project:string; packageId:string }) {
+  const url = `/api/projects/${project}/purchase-workflow/${packageId}/accounts-acceptance`;
+  const [data, setData] = useState<AccountsData | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    read<AccountsData>(url, controller.signal)
+      .then(value => { if (!controller.signal.aborted) { setData(value); setError(""); } })
+      .catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    return () => controller.abort();
+  }, [url, reload]);
+
+  async function save(path: string, payload: object, notice: string) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(url + path, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(serverErrorMessage(result, "Could not save Accounts Acceptance."));
+      setData(result);
+      setNotice(notice);
+      window.dispatchEvent(new CustomEvent("purchase-progress-saved", { detail: project }));
+    } catch (error) { setError(error instanceof Error ? error.message : "Could not save Accounts Acceptance."); }
+    finally { setBusy(false); }
+  }
+
+  function complete(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (data) void save("/complete", accountsCompletionCommand(data, new FormData(event.currentTarget)), "Accounts Acceptance marked Done.");
+  }
+
+  const record = data?.record;
+  const canComplete = data?.actions.includes("record");
+  const previous = record?.acceptance.status==="accepted" ? record : data?.history.find(event=>event.after.acceptance.status==="accepted")?.after;
+
+  return <section className="mx-auto w-full max-w-3xl space-y-4">
+    <PurchaseSectionHeader title="Accounts Acceptance Confirmation"
+      description={data?.source.number ? `${data.source.number} · ${data.source.description}` : undefined}/>
+    {error && <p role="alert" className="rounded-lg border border-red-200 p-3 text-sm text-red-800">
+      {error} <button type="button" className="ml-1 min-h-11 underline" onClick={()=>setReload(value=>value+1)}>Reload acceptance</button>
+    </p>}
+    {notice && <p role="status">{notice}</p>}
+    {!data && !error && <p role="status">Loading Accounts Acceptance…</p>}
+    {data?.source.blockers.length ? <ul role="status" className="list-disc space-y-1 pl-5 text-sm">
+      {data.source.blockers.map((blocker,index)=><li key={index}>{blocker}</li>)}
+    </ul> : null}
+    {data?.source.engineer_name && <p className="text-sm">PE Site Confirmation by {data.source.engineer_name}
+      {data.source.confirmation_date && ` · ${data.source.confirmation_date.split("-").reverse().join("-")}`}</p>}
+
+    {data?.completed && record && <section className="space-y-3 rounded-xl border p-4">
+      <p role="status" className="font-semibold">Done</p>
+      <RecordedAcceptance record={record}/>
+    </section>}
+
+    {canComplete && <ValidatedForm key={record?.version ?? 0} onSubmit={complete} className="space-y-3">
+      <ValidatedLabel className="block">Voucher reference (optional)
+        <ValidatedInput name="voucher_ref" maxLength={200} defaultValue={record?.acceptance.voucher_ref ?? ""} disabled={busy}
+          className="mt-1 block min-h-12 w-full min-w-0 rounded-lg border px-3 py-2"/>
+      </ValidatedLabel>
+      <button type="submit" className={primary} disabled={busy}>{busy ? "Saving…" : "Done"}</button>
+    </ValidatedForm>}
+
+    {data && !data.completed && data.actions.includes("revise") && <section className="space-y-2">
+      <p className="text-sm">The PE confirmation changed. Start an updated acceptance to continue.</p>
+      <button type="button" className={secondary} disabled={busy} onClick={()=>void save("",
+        {version:record?.version??0,action:"revise",reason:"Update Accounts Acceptance for the current PE confirmation"},
+        "Accounts Acceptance updated to the current PE confirmation.")}>Start updated acceptance</button>
+    </section>}
+
+    {data && !data.completed && !data.actions.length && !data.source.blockers.length &&
+      <p role="status">An Accounts user with authority for this project can mark Done.</p>}
+    {!data?.completed && previous && <details className="rounded-xl border p-4">
+      <summary className="cursor-pointer font-semibold">Previous acceptance</summary>
+      <div className="mt-2"><RecordedAcceptance record={previous}/></div>
+    </details>}
+  </section>;
 }

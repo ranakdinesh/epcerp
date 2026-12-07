@@ -13,7 +13,7 @@ import { shortlist, selectProposal, validateDraft } from './shortlist';
 import type { ApprovalRecord, Attempt, Draft } from './types';
 import * as repo from './repository';
 import { decide as financialDecision } from './finance';
-import { notify } from './work';
+import { notify, purchaseReviewRecipients } from './work';
 export const forbidden = () => new PurchaseError(403, 'Quotation approval permission or project scope denied');
 export async function workspaceBound(db: DB, a: Actor, p: string, b: string) {
     const { caps, project } = await actions(db, a, p);
@@ -29,7 +29,7 @@ export async function workspaceBound(db: DB, a: Actor, p: string, b: string) {
             if (h.before)
                 h.before.attempts = redact(h.before.attempts);
         }
-    return { drafts: await repo.drafts(db, p, b), project_name: project.name, project_number: project.project_number, version: r?.version ?? 0, attempts: caps.review_read ? evaluated.attempts.map(a => a.state === 'pending_accounts' ? pendingFinanceBudget(a, s) : a) : redact(evaluated.attempts), ready: evaluated.ready, can_submit: caps.submit && s.available && s.receipt_frozen === true, can_review_read: caps.review_read, can_review: caps.review, can_read_budget: caps.budget_read, can_update_budget: caps.budget_write && s.available, can_verify: caps.verify, currency: s.currency, history };
+    return { drafts: await repo.drafts(db, p, b), project_name: project.name, project_number: project.project_number, version: r?.version ?? 0, attempts: caps.review_read ? evaluated.attempts.map(a => a.state === 'pending_accounts' ? pendingFinanceBudget(a, s) : a) : redact(evaluated.attempts), ready: evaluated.ready, can_submit: caps.submit && s.available && s.receipt_frozen === true, can_review_read: caps.review_read, can_review: caps.review, can_read_budget: caps.budget_read, can_update_budget: caps.budget_write && s.available, approved_purchase_budget: (caps.review_read || caps.budget_read) && s.budget?.currency === s.currency ? s.budget.purchase_total ?? null : null, can_verify: caps.verify, currency: s.currency, history };
 }
 export async function workspace(token: string, p: string, b: string) { return transaction(async (db) => { const a = await actor(db, token); id(p); id(b); return workspaceBound(db, a, p, b); }); }
 export async function execute(token: string, p: string, b: string, action: string, raw: Record<string, unknown>) {
@@ -117,8 +117,7 @@ export async function execute(token: string, p: string, b: string, action: strin
             changed.reviewed_by_id = a.id;
             changed.decision_id = decision;
             r.attempts[index] = changed;
-            if (changed.proposals?.length)
-                recipients.push(changed.submitted_by_id);
+            recipients.push(...await purchaseReviewRecipients(db, p, changed.submitted_by_id));
         }
         r.version++;
         const saved = await repo.save(db, r, a.id), e: repo.Event = { id: randomUUID(), project_id: p, bo_id: b, action: action === 'submit' ? 'submit' : 'accounts_decision', reason: c.reason, before, after: saved, created_by_id: a.id, created_at: now() };
@@ -133,7 +132,7 @@ export async function execute(token: string, p: string, b: string, action: strin
             for (const id of new Set(rows.flatMap(row => [row.owner_id, row.manager_id])))
                 if (id && authorized.has(id) && !recipients.includes(id)) recipients.push(id);
         }
-        if (changed.proposals?.length)
+        if (action === 'review' || changed.proposals?.length)
             await notify(db, e, changed, recipients, project.project_number + ' · ' + project.name);
         return workspaceBound(db, a, p, b);
     });

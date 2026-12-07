@@ -62,18 +62,18 @@ test('Node migrator refuses unsafe schema states and applies owned SQL', { skip:
       }
     });
 
-    await t.test('fresh owned history reaches 125 and repeats without DDL changes', async () => {
+    await t.test('fresh owned history reaches 131 and repeats without DDL changes', async () => {
       const first = run();
       assert.equal(first.status, 0, first.stderr);
       assert.deepEqual((await db.query('SELECT version,dirty FROM schema_migrations')).rows, [
-        { version: '125', dirty: false },
+        { version: '131', dirty: false },
       ]);
       const second = run();
       assert.equal(second.status, 0, second.stderr);
       const { rows: [{ count }] } = await db.query(
         "SELECT count(*) FROM information_schema.tables WHERE table_schema IN ('public','auth','tender')",
       );
-      assert.equal(Number(count), 210);
+      assert.equal(Number(count), 211);
       const { rows: [relations] } = await db.query(`
         SELECT to_regclass('public.business_events')::text AS journal,
                to_regclass('public.event_deliveries') AS deliveries,
@@ -84,14 +84,14 @@ test('Node migrator refuses unsafe schema states and applies owned SQL', { skip:
 
     await t.test('dirty, newer, and pre-baseline fixture states fail closed', async () => {
       const { rows: [original] } = await db.query('SELECT version,dirty FROM schema_migrations');
-      assert.deepEqual(original, { version: '125', dirty: false });
+      assert.deepEqual(original, { version: '131', dirty: false });
       try {
         await db.query('UPDATE schema_migrations SET dirty=true');
         assert.equal(run().status, 1);
         assert.equal((await db.query('SELECT dirty FROM schema_migrations')).rows[0].dirty, true);
-        await db.query('UPDATE schema_migrations SET dirty=false,version=126');
+        await db.query('UPDATE schema_migrations SET dirty=false,version=132');
         assert.equal(run().status, 1);
-        assert.equal((await db.query('SELECT version FROM schema_migrations')).rows[0].version, '126');
+        assert.equal((await db.query('SELECT version FROM schema_migrations')).rows[0].version, '132');
         await db.query('UPDATE schema_migrations SET version=118');
         assert.match(run().stderr, /Schema version 118 predates baseline 119/);
         assert.equal((await db.query('SELECT version FROM schema_migrations')).rows[0].version, '118');

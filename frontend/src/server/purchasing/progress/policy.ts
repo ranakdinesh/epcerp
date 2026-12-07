@@ -1,9 +1,10 @@
 import { invalid, isoDate } from '../core/validation';
 import { quantity as decimal } from '../core/decimal';
 import { indiaDate } from '../../personal-tasks/validation';
+import { dispatchDelayed, dispatchStep, type DispatchComparison } from '../dispatch/schedule';
 import type { Source, BO, Stage, Summary, Line, Package } from './types';
-export const weights = [25, 25, 30, 10, 20, 25, 15, 50, 20, 10, 20, 240, 20, 10, 10, 10, 50, 10, 5, 5];
-export const titles = ['BO item list', 'Purchase indent', 'Receive vendor quotations', 'Price comparison', 'Vendor onboarding & LOI', 'Technical documents', 'Submit to project team', 'Client technical approval', 'Purchase order release', 'Vendor PO acceptance', 'Advance payment request', 'Material inspection', 'Inspection report / release', 'Quality certificates', 'Client dispatch clearance', 'Material dispatch', 'Receipt at site', 'GRN / warranty', 'Project engineer confirmation', 'Accounts acceptance'];
+export const weights = [25, 25, 30, 10, 20, 25, 15, 50, 20, 10, 20, 240, 20, 10, 10, 10, 60, 0, 5, 5];
+export const titles = ['BO item list', 'Purchase indent', 'Receive vendor quotations', 'Price comparison', 'Vendor onboarding & LOI', 'Technical documents', 'Submit to project team', 'Client technical approval', 'Purchase order release', 'Vendor PO acceptance', 'Advance payment request', 'Material inspection', 'Inspection report / release', 'Supporting Documents for Dispatch Clearance', 'Client dispatch clearance', 'Material dispatch', 'Receipt at site', 'GRN / warranty', 'Project engineer confirmation', 'Accounts acceptance'];
 export const done = (state: string) => ['completed', 'not_applicable'].includes(state);
 export const percent = (units: number) => Math.floor((units * 10000 + 305) / 610) / 100;
 function date(s: string) { if (!isoDate(s))
@@ -34,8 +35,8 @@ catch {
     return [];
 } for (const [id, n] of expected)
     if (actual.get(id) !== n)
-        return []; return Array.from({ length: 17 }, (_, i) => i + 5).filter(stage => packages.every(p => done(p.evidence.find(f => f.number === stage)?.state ?? ''))); }
-export function buildBO(bo: BO, s: Source, today: string): Summary {
+        return []; return Array.from({ length: 18 }, (_, i) => i + 5).filter(stage => stage !== 18 && packages.every(p => done(p.evidence.find(f => f.number === stage)?.state ?? ''))); }
+export function buildBO(bo: BO, s: Source, today: string, comparisons?: Record<string, DispatchComparison>): Summary {
     const out: Summary = { bo_id: bo.id, name: bo.name, progress_percent: 0, signal: 'on_track', completion_date: '', issues: [], scope_covered: false, steps: [] }, demands = new Map<string, bigint | null>(), lineIDs = new Set<string>();
     let coverage = bo.lines.length > 0;
     for (const l of bo.lines) {
@@ -84,6 +85,7 @@ export function buildBO(bo: BO, s: Source, today: string): Summary {
         invalid('grouped', 'Current grouped evidence may supply only stages 2–4');
     let earned = 0, complete = true;
     for (let number = 1; number <= 20; number++) {
+        if (number === 18) continue;
         const stage: Stage = { number, title: titles[number - 1], weight: weights[number - 1] / 10, contribution_percent: percent(weights[number - 1]), state: 'not_started', details: [], due_date: '', signal: '', missing_dates: !coverage, days_overdue: 0, blockers: [] };
         if (number === 1)
             stage.state = bo.state === 'completed' && bo.lines.length ? 'completed' : 'in_progress';
@@ -132,12 +134,19 @@ export function buildBO(bo: BO, s: Source, today: string): Summary {
                 stage.blockers.push(...s.blockers);
         }
         stage.signal = signal(stage.state, stage.due_date, today);
+        if (number === dispatchStep && comparisons) {
+            const delayed = bo.packages.map(pkg => comparisons[pkg.id]).filter(item => item && dispatchDelayed(item));
+            if (delayed.length) {
+                stage.signal = 'delayed';
+                stage.due_date = delayed.map(item => item.planned_date).sort()[0];
+            }
+        }
         if (stage.due_date && !done(stage.state) && stage.due_date < today)
             stage.days_overdue = Math.floor((date(today) - date(stage.due_date)) / 86400000);
         out.steps.push(stage);
     }
     out.progress_percent = percent(earned);
-    if (!out.completion_date || out.steps[19].missing_dates)
+    if (!out.completion_date || out.steps.at(-1)?.missing_dates)
         out.issues.push('Purchase completion date not fully planned (Step 20)');
     if (!s.project_start || !s.project_end)
         out.issues.push('Project start/end dates missing');
@@ -149,13 +158,13 @@ export function buildBO(bo: BO, s: Source, today: string): Summary {
         out.issues.push('Project date range is invalid');
     if (!coverage)
         out.issues.push('Current purchase packages do not cover all BO lines and quantities');
-    out.signal = complete ? 'complete' : out.steps.some(s => s.signal === 'delayed') || !!s.project_end && s.project_end < today || !!out.completion_date && out.completion_date < today ? 'delayed' : out.steps.some(s => s.signal === 'blocked') ? 'blocked' : out.steps.some(s => s.signal === 'due_soon') ? 'due_soon' : out.issues.length ? 'attention' : out.steps.some(s => !done(s.state) && s.missing_dates) ? 'unplanned' : 'on_track';
+    out.signal = out.steps.some(s => s.signal === 'delayed') ? 'delayed' : complete ? 'complete' : !!s.project_end && s.project_end < today || !!out.completion_date && out.completion_date < today ? 'delayed' : out.steps.some(s => s.signal === 'blocked') ? 'blocked' : out.steps.some(s => s.signal === 'due_soon') ? 'due_soon' : out.issues.length ? 'attention' : out.steps.some(s => !done(s.state) && s.missing_dates) ? 'unplanned' : 'on_track';
     return out;
 }
-export function build(s: Source, at = new Date()) { const today = indiaDate(at); date(today); for (const d of [s.project_start, s.project_end])
+export function build(s: Source, at = new Date(), dispatchComparisons?: Record<string, DispatchComparison>) { const today = indiaDate(at); date(today); for (const d of [s.project_start, s.project_end])
     if (d)
         date(d); const ids = new Set<string>(), packages = s.bos.map(bo => { if (!bo.id || ids.has(bo.id))
-    invalid('bo', 'Use unique current BO identifiers'); ids.add(bo.id); return buildBO(bo, s, today); }), mean = packages.reduce((n, p) => n + p.progress_percent, 0) / packages.length * 100, floor = Math.floor(mean), rounded = mean - floor === .5 ? (floor % 2 ? floor + 1 : floor) : Math.round(mean); return { project_id: s.project_id, as_of: today, project_start: s.project_start, project_end: s.project_end, progress_percent: packages.length ? rounded / 100 : null, packages, source_blockers: [...s.blockers] }; }
+    invalid('bo', 'Use unique current BO identifiers'); ids.add(bo.id); return buildBO(bo, s, today, dispatchComparisons); }), mean = packages.reduce((n, p) => n + p.progress_percent, 0) / packages.length * 100, floor = Math.floor(mean), rounded = mean - floor === .5 ? (floor % 2 ? floor + 1 : floor) : Math.round(mean); return { project_id: s.project_id, as_of: today, project_start: s.project_start, project_end: s.project_end, progress_percent: packages.length ? rounded / 100 : null, packages, source_blockers: [...s.blockers] }; }
 export type RegisterState = {
     state: string;
     has_items: boolean;
@@ -178,12 +187,14 @@ export function registerCompletion(records: RegisterState[]) { const out = { pen
         units += weights[n - 1];
         out.completed.push(n);
     } for (let n = 5; n <= 20; n++)
-    if (records.every(r => r.later_completed.includes(n))) {
+    if (n !== 18 && records.every(r => r.later_completed.includes(n))) {
         units += weights[n - 1];
         out.completed.push(n);
     } const client = records.every(r => r.later_completed.includes(21)); if (client)
-    out.completed.push(21); out.percent = percent(units); out.completed.unshift(1); out.next = allQuotes ? (allApprovals ? 'PUR-05' : 'PUR-04') : allIndents ? 'PUR-03' : 'PUR-02'; if (allQuotes && allApprovals) {
+    out.completed.push(21); if (records.every(r => r.later_completed.includes(22)))
+    out.completed.push(22); out.percent = percent(units); out.completed.unshift(1); out.next = allQuotes ? (allApprovals ? 'PUR-05' : 'PUR-04') : allIndents ? 'PUR-03' : 'PUR-02'; if (allQuotes && allApprovals) {
     for (let n = 5; n <= 20; n++) {
+        if (n === 18) continue;
         if (!out.completed.includes(n)) {
             out.next = 'PUR-' + String(n).padStart(2, '0');
             break;
@@ -192,4 +203,8 @@ export function registerCompletion(records: RegisterState[]) { const out = { pen
             out.next = 'PUR-20';
     }
 } if (out.next === 'PUR-09' && !client)
-    out.next = 'PUR-PO-CLIENT'; return out; }
+    out.next = 'PUR-PO-CLIENT';
+    if (out.next === 'PUR-15' && !out.completed.includes(22))
+        out.next = 'PUR-CLEARANCE-MAIL';
+    return out;
+}

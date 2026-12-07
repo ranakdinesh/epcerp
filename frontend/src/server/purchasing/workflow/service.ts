@@ -12,9 +12,9 @@ import { guard, forbidden, missing, stale, duplicate, workGuard, text, assign as
 import { definitions } from './catalogue';
 const assigned = (s: Package['steps'][number], actor: string) => [s.doer_id, s.resolver_id, s.blocked_resolver_id].includes(actor);
 export async function workspaceBound(db: DB, a: Actor, p: string, id: string) { const caps = await context.actions(db, a, p), r = await repo.get(db, p, id); if (!r?.is_active)
-    throw missing(); const taskOnly = !caps.read; if (taskOnly && (!r.steps.some(s => assigned(s, a.id)) || !caps.execute && !caps.resolve))
-    throw forbidden(); const source = await context.source(db, p, r.indent_id, r.demand_id), record = structuredClone(r); if (taskOnly)
-    record.steps = record.steps.filter(s => assigned(s, a.id)); const actions: Record<number, string[]> = {}; for (const s of record.steps)
+    throw missing(); const taskOnly = !caps.read; if (taskOnly && (!r.steps.some(s => s.number !== 18 && assigned(s, a.id)) || !caps.execute && !caps.resolve))
+    throw forbidden(); const source = await context.source(db, p, r.indent_id, r.demand_id), record = structuredClone(r);
+    record.steps = record.steps.filter(s => s.number !== 18 && (!taskOnly || assigned(s, a.id))); const actions: Record<number, string[]> = {}; for (const s of record.steps)
     actions[s.number] = ['save', 'start', 'block', 'resolve'].filter(action => { try {
         workGuard(a.id, caps, s, action);
         guard(source);
@@ -35,8 +35,8 @@ export async function assign(token: string, p: string, record: string, raw: Reco
     throw forbidden(); const r = await repo.get(db, p, record); if (!r?.is_active)
     throw missing(); if (r.version !== expected)
     throw stale(); guard(await context.source(db, p, r.indent_id, r.demand_id)); if (!Array.isArray(c.rows))
-    invalid('rows', 'Assign1–18 preparation steps'); const rows: Assignment[] = c.rows.map(value => { const row = object(value, ['number', 'team', 'doer_id', 'resolver_id', 'planned_date']); if (!Number.isInteger(row.number))
-    invalid('rows', 'Use unique preparation steps3–20'); return { number: Number(row.number), team: string(row.team, 'team', ''), doer_id: string(row.doer_id, 'doer_id', ''), resolver_id: string(row.resolver_id, 'resolver_id', ''), planned_date: string(row.planned_date, 'planned_date', '') }; }); const updated = applyAssignments(r, rows, await context.members(db), a.id, now()); updated.version++; return persist(db, a, updated, r, 'assign', reason); }); }
+    invalid('rows', 'Assign1–18 preparation steps'); const rows: Assignment[] = c.rows.map(value => { const row = object(value, ['number', 'team', 'doer_id', 'resolver_id', 'planned_date', 'planned_time']); if (!Number.isInteger(row.number))
+    invalid('rows', 'Use unique preparation steps3–20'); return { number: Number(row.number), team: string(row.team, 'team', ''), doer_id: string(row.doer_id, 'doer_id', ''), resolver_id: string(row.resolver_id, 'resolver_id', ''), planned_date: string(row.planned_date, 'planned_date', ''), ...(row.planned_time === undefined ? {} : { planned_time: string(row.planned_time, 'planned_time', '') }) }; }); const updated = applyAssignments(r, rows, await context.members(db), a.id, now()); updated.version++; return persist(db, a, updated, r, 'assign', reason); }); }
 export async function command(token: string, p: string, record: string, number: number, raw: Record<string, unknown>) { return transaction(async (db) => { const a = await context.actor(db, token); id(p); id(record); const c = object(raw, ['version', 'action', 'notes', 'reason', 'resolution_due']), reason = text('reason', string(c.reason, 'reason', ''), 2000), expected = version(c.version); if (expected < 1)
     invalid('version', 'Use the saved package version'); const caps = await context.actions(db, a, p), r = await repo.get(db, p, record); if (!r?.is_active)
     throw missing(); if (r.version !== expected)

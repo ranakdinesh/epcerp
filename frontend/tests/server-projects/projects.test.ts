@@ -17,7 +17,9 @@ test('native Projects preserves Go creation, scope, schedules, handovers and aud
     const manager=await makeUser(['projects.master.read','projects.master.write']),next=await makeUser(['projects.master.read','projects.master.write']),procurement=await makeUser(['projects.purchase_workflow.view','projects.purchase_workflow.read']),reader=await makeUser(['projects.master.read','projects.dashboard.read']);
     const raw=(method:string,path:string,value?:unknown,auth=token)=>handleProjects(new Request('http://fixture.invalid/api/v1/projects'+path,{method,headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},...(value===undefined?{}:{body:JSON.stringify(value)})}));
     const json=async(method:string,path:string,value?:unknown,status=200,auth=token)=>{const r=await raw(method,path,value,auth),v=await r.json();assert.equal(r.status,status,JSON.stringify(v));return v;};
-    const compare=async(path:string,auth=token,id=actor)=>{const v=await json('GET',path,undefined,200,auth),go=oracle(id,'GET',path);assert.equal(go.status,200,JSON.stringify(go));assert.deepEqual(v,go.body);return v;};
+    const compare=async(path:string,auth=token,id=actor)=>{const v=await json('GET',path,undefined,200,auth),go=oracle(id,'GET',path);assert.equal(go.status,200,JSON.stringify(go));// The frozen Projects response predates the optional client LOA field.
+        const legacy = JSON.parse(JSON.stringify(v, (key, field) => key === 'loa_date' && field === '' ? undefined : field));
+        assert.deepEqual(legacy,go.body);return v;};
     const body=()=>({name:'Synthetic Project '+randomUUID(),client_id:client,project_manager_id:manager.id,procurement_executive_id:procurement.id,project_type:'electrical',site_state:'Maharashtra',site_city:'Mumbai',contract_value:'1000',currency:'INR',schedule_start_basis:'loi_date',loi_date:'2026-11-01',planned_duration_days:'30',purchase_enabled:true});
     let p:Awaited<ReturnType<typeof json>>;
     try{

@@ -4,13 +4,16 @@ import { transaction, type DB } from '../../db';
 import type { Actor } from '../core/access';
 import { now } from '../core/time';
 import { object, string, version } from '../core/validation';
+import { releasedOrderDelivery } from '../orders/delivery';
 import { id } from '../sourcing/values';
 import { accessGuard, guard, stale, missing, apply, validate, accepted } from './policy';
 import type { Command } from './types';
 import * as context from './context';
 import * as repo from './repository';
 export async function workspaceBound(db: DB, a: Actor, p: string, id: string) { const caps = await context.access(db, a, p, id); accessGuard(a, caps, false); const source = await context.source(db, p, id), record = await repo.get(db, p, id); if (record && !record.is_active)
-    throw missing(); const out = { record, source, actions: [] as string[], history: record && caps.scoped ? await repo.history(db, record.id) : [], task_only: !caps.scoped }; try {
+    throw missing(); const delivery_schedule = source.order
+        ? await releasedOrderDelivery(db, p, source.order.id, source.order.version) : null;
+    const out = { record, source, delivery_schedule, actions: [] as string[], history: record && caps.scoped ? await repo.history(db, record.id) : [], task_only: !caps.scoped }; try {
     guard(source);
     accessGuard(a, caps, true);
     if (record?.response.status !== 'accepted') out.actions.push('record');

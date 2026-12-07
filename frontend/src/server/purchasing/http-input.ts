@@ -32,17 +32,17 @@ catch (e) {
 export function binary(data: Buffer, name: string, type = 'application/pdf', encrypted = false) { return new Response(new Uint8Array(data), { headers: { 'Content-Type': type, 'Content-Disposition': 'attachment; filename="' + name.replace(/["\\\r\n]/g, '_').replace(/[^\x20-\x7e]/g, '_') + '"; filename*=UTF-8\'\'' + encodeURIComponent(name), 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', ...(encrypted ? { 'X-Encrypted-Storage': 'MinIO' } : {}) } }); }
 // Bounded, single-file multipart input. Preserve the raw filename so path components
 // cannot be hidden by FormData's browser-compatible basename normalization.
-export async function multipart(r: Request, reasonAllowed = false) { const type = r.headers.get('content-type') ?? '', boundary = /^multipart\/form-data\s*;\s*boundary=(?:"([^"\r\n]+)"|([^;\s]+))\s*$/i.exec(type), marker = boundary?.[1] ?? boundary?.[2]; if (!marker || marker.length > 70)
+async function multipartFiles(r: Request, reasonAllowed: boolean, maxFiles: number) { const type = r.headers.get('content-type') ?? '', boundary = /^multipart\/form-data\s*;\s*boundary=(?:"([^"\r\n]+)"|([^;\s]+))\s*$/i.exec(type), marker = boundary?.[1] ?? boundary?.[2]; if (!marker || marker.length > 70)
     invalid('file', 'Expected one multipart evidence file'); const data = await bytes(r, 11 * 1024 * 1024), sep = Buffer.from('--' + marker), next = Buffer.from('\r\n--' + marker); if (!data.subarray(0, sep.length).equals(sep))
-    invalid('file', 'Invalid multipart evidence'); let at = sep.length, file: null | {
+    invalid('file', 'Invalid multipart evidence'); let at = sep.length, reason = ''; const files: {
     name: string;
     mime: string;
     data: Buffer;
-} = null, reason = ''; const names = new Set<string>(); for (let n = 0; n < 3; n++) {
+}[] = []; const names = new Set<string>(); for (let n = 0; n < maxFiles + 2; n++) {
     if (data.subarray(at, at + 2).toString() === '--') {
-        if (!file || data.subarray(at + 2).toString().trim())
+        if (!files.length || data.subarray(at + 2).toString().trim())
             invalid('file', 'Expected exactly one evidence file');
-        return { ...file, reason };
+        return { files, reason };
     }
     if (data.subarray(at, at + 2).toString() !== '\r\n')
         invalid('file', 'Invalid multipart evidence');
@@ -65,10 +65,11 @@ export async function multipart(r: Request, reasonAllowed = false) { const type 
     if (stop < 0)
         invalid('file', 'Invalid multipart evidence');
     const payload = data.subarray(end + 4, stop);
-    if (name === 'file' && filename !== undefined) {
+    const nextFile = files.length ? 'file_' + (files.length + 1) : 'file';
+    if (name === nextFile && files.length < maxFiles && filename !== undefined) {
         if (!filename || payload.length > 10 * 1024 * 1024 || !payload.length)
             invalid('file', 'Upload nonempty evidence of at most 10 MiB');
-        file = { name: filename, mime: h.get('content-type') ?? 'application/octet-stream', data: payload };
+        files.push({ name: filename, mime: h.get('content-type') ?? 'application/octet-stream', data: payload });
     }
     else if (name === 'reason' && reasonAllowed && filename === undefined && payload.length <= 8000)
         reason = payload.toString('utf8');
@@ -76,3 +77,12 @@ export async function multipart(r: Request, reasonAllowed = false) { const type 
         invalid('file', 'Use one evidence file and supported fields');
     at = stop + 2 + sep.length;
 } invalid('file', 'Use one evidence file and supported fields'); }
+
+export async function multipart(r: Request, reasonAllowed = false) {
+    const { files, reason } = await multipartFiles(r, reasonAllowed, 1);
+    return { ...files[0], reason };
+}
+
+export function deliveryMultipart(r: Request) {
+    return multipartFiles(r, true, 5);
+}

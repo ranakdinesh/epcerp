@@ -67,10 +67,11 @@ export async function managerHistory(token:string,target:string){return transact
 import { timeSQL as repoTime,timestamp } from '../inbox/repository';
 export async function update(token:string,target:string,b:Record<string,unknown>){return transaction(async db=>{
     const a=await access(db,token,['projects.master.write']),project=id(target),name=projectName(b.name),client=id(b.client_id,'client_id'),reason=text(b.reason,'reason',2000,true),expected=version(b.expected_version);
-    let c=validate(capture(b),'draft');const before=await repo.get(db,project,true);
+    const before=await repo.get(db,project,true);
     if(!correct(a,before))throw new ProjectError(403,'project access denied');if(before.version!==expected)throw new ProjectError(409,'project changed; refresh before saving');
     if(!before.is_active||before.lifecycle_status!=='draft')invalid('','Only active draft project masters can be corrected');
     const row=(await db.query('SELECT is_active FROM clients WHERE id=$1 FOR SHARE',[client])).rows[0];if(!row||!row.is_active&&client!==before.client_id)invalid('client_id','Select an active client');
+    let c=validate(capture({...b,loa_date:b.loa_date??before.loa_date}),'draft');
     c=await calculate(db,c);c.operations_manager_id=before.operations_manager_id;
     const columns=repo.captureColumns(c),values=[project,name,lower(name),client,a.id,...columns.map(c=>c.value)];
     try { await db.query(`UPDATE projects SET name=$2,normalized_name=$3,client_id=$4,updated_by_id=$5,updated_at=clock_timestamp(),version=version+1,${columns.map((c,i)=>c.key+'=$'+(i+6)+'::'+c.cast).join(',')} WHERE id=$1`,values); } catch(e) { if((e as {code?:string}).code==='23505')invalid('name','A project with this name already exists');throw e; }

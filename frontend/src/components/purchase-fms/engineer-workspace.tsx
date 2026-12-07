@@ -1,39 +1,138 @@
 "use client";
-import {PurchaseSectionHeader} from "./purchase-layout";
-import {useEffect,useId,useState,type SubmitEvent} from "react";
-import {PlusIcon} from "@heroicons/react/24/outline";
-import {DataGrid,GridAction} from "@/components/ui/data-grid";
-import {RecordDrawer} from "@/components/ui/record-drawer";
-import {ValidatedForm,ValidatedInput,ValidatedLabel,ValidatedSelect,ValidatedTextarea} from "@/components/ui/validated-controls";
-import {displayServerErrors} from "@/components/ui/server-field-errors";
-import {UserIdentity} from "@/components/personal-profile";
-import {indiaDate} from "./acceptance-model";
-import {engineerCommand,engineerLabels,type EngineerData,type EngineerRecord,type EngineerSource,type EngineerStatus} from "./engineer-model";
-const button="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50";
-const primary=`${button} border-transparent bg-blue-700 text-white`;
-const input="mt-2 block min-h-11 w-full rounded-lg border border-slate-300 bg-white p-3";
-export function EngineerWorkspace({project,packageId}:{project:string;packageId:string}){
- const url=`/api/projects/${project}/purchase-workflow/${packageId}/engineer-confirmation`;
- const [data,setData]=useState<EngineerData|null>(null),[error,setError]=useState(""),[reload,setReload]=useState(0),[action,setAction]=useState<"record"|"revise"|null>(null),[view,setView]=useState(false),[notice,setNotice]=useState("");
- useEffect(()=>{const c=new AbortController();fetch(url,{cache:"no-store",signal:c.signal}).then(async r=>{const body=await r.json();if(!r.ok)throw Error(typeof body.detail==="string"?body.detail:"Cannot load engineer confirmation");if(!c.signal.aborted){setData(body);setError("");}}).catch(e=>{if(!c.signal.aborted){setData(null);setError(e.message);}});return()=>c.abort();},[url,reload]);
- if(!data)return <section>{error?<p role="alert">{error}</p>:<p role="status">Loading Engineer Confirmation…</p>}<button className={button} onClick={()=>setReload(n=>n+1)}>Retry</button></section>;
- const record=data.record,canWrite=data.actions.includes("record");
- return <section className="space-y-4"><PurchaseSectionHeader title="Engineer site confirmation" description={<>Record actual engineer site confirmation and optional M-Book / work-package references.</>}>{canWrite&&!record&&<button className={`${primary} w-full sm:w-auto`} onClick={()=>setAction("record")}><PlusIcon className="h-5 w-5"/>Add Engineer Confirmation</button>}</PurchaseSectionHeader>
- {notice&&<p role="status">{notice}</p>}{data.source.blockers.length>0&&<p role="alert">{data.source.blockers.join("; ")}</p>}{data.task_only&&<p className="text-sm">Your assigned Engineer Confirmation task only.</p>}
- <EngineerSourceDetails source={data.source}/>
- {record?<><DataGrid<EngineerRecord> label="Engineer site confirmation records" rows={[record]} columns={[{key:"number",label:"GRN",value:r=>r.source_snapshot.grn_number},{key:"status",label:"Status",value:r=>engineerLabels[r.confirmation.status]},{key:"engineer",label:"Engineer",value:r=>r.confirmation.engineer_name||"Pending"},{key:"date",label:"Confirmation date",value:r=>r.confirmation.confirmation_date||"Pending"},{key:"mbook",label:"M-Book reference",value:r=>r.confirmation.mbook_ref||"Not recorded"}]} actions={()=><><GridAction kind="view" label="View Engineer Confirmation" onClick={()=>setView(true)}/>{canWrite&&<GridAction kind="edit" label="Edit Engineer Confirmation" onClick={()=>setAction("record")}/>}</>}/>
- {data.actions.includes("revise")&&<button className={button} onClick={()=>setAction("revise")}>Start engineer revision</button>}
- {record.confirmation.status==="confirmed"&&<p className="text-sm">Confirmed engineer evidence is retained. Corrections require a reasoned revision; Accounts acceptance remains a separate step.</p>}
-</>:<p>No engineer confirmation has been recorded for this package.</p>}
- {action&&<EngineerEditor key={`${record?.version??0}:${action}`} data={data} action={action} url={url} close={()=>setAction(null)} saved={next=>{setData(next);setAction(null);setNotice("Engineer site confirmation saved.");}}/>}
- {view&&record&&<RecordDrawer title="Engineer Confirmation details" wide onClose={()=>setView(false)}><EngineerDetails record={record}/></RecordDrawer>}
- </section>;
-}
-function EngineerSourceDetails({source:s}:{source:EngineerSource}){return <section className="space-y-2 rounded-xl border p-4 text-sm"><h3 className="font-semibold">Current issued GRN source</h3><div className="grid gap-2 sm:grid-cols-2"><p>PO: {s.number||"Pending"}</p><p>Supplier: {s.supplier_name||"Pending"}</p><p className="break-words">{s.description}</p><p>GRN: {s.grn_number||"Pending"} · {s.grn_date||"Pending"}</p><p>Received: {s.received_qty} {s.uom}</p><p>Accepted: {s.accepted_qty} {s.uom}</p><p>Rejected: {s.rejected_qty} {s.uom}</p><p>GRN revision: {s.grn_revision||"Pending"} · Version {s.grn_version||"Pending"}</p></div><p>Engineer confirmation records an actual review. It does not approve Accounts acceptance or create measurement entries.</p></section>;}
-const engineerFields=[{name:"confirmation_date",label:"Actual confirmation date",date:true},{name:"engineer_name",label:"Project engineer name",max:300},{name:"designation",label:"Designation",max:200},{name:"mbook_ref",label:"M-Book reference",max:200},{name:"work_package_ref",label:"Work-package reference",max:200},{name:"remarks",label:"Engineer remarks",max:4000}] as const;
-function EngineerDetails({record}:{record:EngineerRecord}){const d=record.confirmation;return <section className="space-y-4 text-sm"><EngineerSourceDetails source={record.source_snapshot}/><dl className="grid gap-3 sm:grid-cols-2"><div><dt className="font-semibold">Status</dt><dd>{engineerLabels[d.status]}</dd></div>{engineerFields.map(f=><div key={f.name} className="min-w-0"><dt className="font-semibold">{f.label}</dt><dd className="mt-1 whitespace-pre-wrap break-words">{d[f.name]||"Not recorded"}</dd></div>)}</dl><p>Created by <UserIdentity id={record.created_by_id} name="Engineer creator"/> · {new Date(record.created_at).toLocaleString()}</p><p>Updated by <UserIdentity id={record.updated_by_id} name="Engineer recorder"/> · {new Date(record.updated_at).toLocaleString()} · Version {record.version} · Revision {record.revision}</p></section>;}
-function EngineerEditor({data,action,url,close,saved}:{data:EngineerData;action:"record"|"revise";url:string;close:()=>void;saved:(data:EngineerData)=>void}){
- const formId=useId(),r=data.record?.confirmation;const [status,setStatus]=useState<EngineerStatus>(r?.status??"pending"),[busy,setBusy]=useState(false),[error,setError]=useState("");const confirmed=status==="confirmed";
- async function submit(event:SubmitEvent<HTMLFormElement>){event.preventDefault();const form=event.currentTarget;setBusy(true);setError("");try{const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(engineerCommand(data.record?.version??0,action,new FormData(form)))});const body=await response.json();if(!response.ok){if(!displayServerErrors(form,body))setError(typeof body.detail==="string"?body.detail:"Cannot save engineer. Your draft is retained; review current source and version before retrying.");return;}saved(body);}catch{setError("Cannot save engineer. Your draft is retained; check saved state before retrying.");}finally{setBusy(false);}}
- return <RecordDrawer title={action==="revise"?"Start engineer revision":data.record?"Edit Engineer Confirmation":"Add Engineer Confirmation"} wide onClose={close} footer={<div className="flex justify-end gap-3"><button type="button" className={button} disabled={busy} onClick={close}>Cancel</button><button type="submit" form={formId} className={primary} disabled={busy}>{busy?"Saving…":action==="revise"?"Start revision":"Save changes"}</button></div>}><ValidatedForm id={formId} onSubmit={submit} className="space-y-5"><EngineerSourceDetails source={data.source}/>{action==="revise"?<p className="text-sm">Reset confirmation to pending and capture the current issued GRN. Prior engineer details, references and actor history remain available for review.</p>:<fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2"><ValidatedLabel className="block text-sm font-semibold">Engineer status<ValidatedSelect name="status" required value={status} onChange={e=>setStatus(e.target.value as EngineerStatus)} className={input}>{Object.entries(engineerLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</ValidatedSelect></ValidatedLabel>{engineerFields.map(f=><ValidatedLabel key={f.name} className={`block text-sm font-semibold ${f.name==="remarks"?"sm:col-span-2":""}`}>{f.label}{f.name==="remarks"?<ValidatedTextarea name={f.name} maxLength={4000} defaultValue={r?.remarks??""} className={input}/>:<ValidatedInput name={f.name} type={"date" in f?"date":"text"} required={confirmed&&["confirmation_date","engineer_name"].includes(f.name)} min={f.name==="confirmation_date"?data.source.grn_date:undefined} max={"date" in f?indiaDate():undefined} maxLength={"max" in f?f.max:undefined} defaultValue={r?.[f.name]??""} className={input}/>}</ValidatedLabel>)}</fieldset>}<ValidatedLabel className="block text-sm font-semibold">Reason<ValidatedTextarea name="reason" required disabled={busy} maxLength={2000} className={input}/></ValidatedLabel>{error&&<p role="alert">{error}</p>}</ValidatedForm></RecordDrawer>;
+
+import { useEffect, useState, type SubmitEvent } from "react";
+import { ValidatedForm, ValidatedInput, ValidatedLabel } from "@/components/ui/validated-controls";
+import { serverErrorMessage } from "@/components/ui/server-field-errors";
+import { read } from "./data";
+import { PurchaseSectionHeader } from "./purchase-layout";
+import type { EngineerData, EngineerFile } from "./engineer-model";
+
+const primary = "min-h-12 w-full rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white disabled:opacity-50 sm:w-auto";
+const secondary = "min-h-12 w-full rounded-lg border px-4 py-2 font-semibold disabled:opacity-50 sm:w-auto";
+const input = "mt-1 block min-h-12 w-full min-w-0 rounded-lg border px-3 py-2";
+
+export function EngineerWorkspace({ project, packageId }: { project: string; packageId: string }) {
+  const url = `/api/projects/${project}/purchase-workflow/${packageId}/engineer-confirmation`;
+  const [data, setData] = useState<EngineerData | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    read<EngineerData>(url, controller.signal)
+      .then(result => { if (!controller.signal.aborted) { setData(result); setError(""); } })
+      .catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    return () => controller.abort();
+  }, [url, reload]);
+
+  function currentVersions() {
+    return { version: data?.record?.version ?? 0, receipt_version: data?.source.receipt_version };
+  }
+
+  async function send(path: string, operation: string, payload: FormData | object, success: string) {
+    if (busy) return false;
+    setBusy(operation);
+    setError("");
+    setNotice("");
+    try {
+      const result = await fetch(url + path, { method: "POST",
+        ...(payload instanceof FormData ? { body: payload }
+          : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+      });
+      const body = await result.json();
+      if (!result.ok) throw new Error(serverErrorMessage(body, "Could not save PE Site Confirmation."));
+      setData(body);
+      setNotice(success);
+      window.dispatchEvent(new CustomEvent("purchase-progress-saved", { detail: project }));
+      return true;
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not save PE Site Confirmation.");
+      return false;
+    } finally { setBusy(null); }
+  }
+
+  async function upload(event: SubmitEvent<HTMLFormElement>, kind: "report" | "supporting") {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const payload = new FormData(form);
+    payload.set("reason", JSON.stringify({ ...currentVersions(), kind }));
+    if (await send("/uploads", kind, payload, kind === "report" ? "Site confirmation report uploaded." : "Supporting document uploaded."))
+      form.reset();
+  }
+
+  const fileLink = (file: EngineerFile) =>
+    <a className="break-all font-semibold underline" href={`${url}/files/${file.id}`}>{file.name}</a>;
+  const canUpload = data?.actions.includes("record");
+  const record = data?.record;
+
+  return <section className="mx-auto w-full max-w-3xl space-y-4">
+    <PurchaseSectionHeader title="PE Site Confirmation"
+      description={data?.source.number ? `${data.source.number} · ${data.source.description}` : undefined}/>
+    {error && <p role="alert" className="rounded-lg border border-red-200 p-3 text-sm text-red-800">
+      {error} <button type="button" className="ml-1 min-h-11 underline" onClick={()=>setReload(value=>value+1)}>Reload confirmation</button>
+    </p>}
+    {notice && <p role="status">{notice}</p>}
+    {!data && !error && <p role="status">Loading PE Site Confirmation…</p>}
+    {data?.source.blockers.length ? <ul role="status" className="list-disc space-y-1 pl-5 text-sm">
+      {data.source.blockers.map((blocker,index)=><li key={index}>{blocker}</li>)}
+    </ul> : null}
+    {data?.source.arrival_date && <p className="text-sm">Material received {data.source.arrival_date.split("-").reverse().join("-")}
+      {data.source.receiving_officer && ` · ${data.source.receiving_officer}`}</p>}
+
+    {data?.completed && record && <div className="space-y-2 rounded-xl border p-4">
+      <p role="status" className="font-semibold">Done</p>
+      <p className="text-sm">Confirmed by {record.confirmation.engineer_name} on {record.confirmation.confirmation_date.split("-").reverse().join("-")}.</p>
+      {record.confirmation.designation && <p className="text-sm">Designation {record.confirmation.designation}</p>}
+      {record.confirmation.mbook_ref && <p className="text-sm">M-Book reference {record.confirmation.mbook_ref}</p>}
+      {record.confirmation.work_package_ref && <p className="text-sm">Work package reference {record.confirmation.work_package_ref}</p>}
+      {record.confirmation.remarks && <p className="text-sm">{record.confirmation.remarks}</p>}
+      {record.source_snapshot.grn_number && <p className="text-sm">Historical GRN {record.source_snapshot.grn_number}</p>}
+    </div>}
+
+    {(canUpload || record?.report || !!record?.supporting_documents?.length) && <div className="space-y-4">
+      <section className="space-y-2 rounded-xl border p-4">
+        <h3 className="font-semibold">Site confirmation report</h3>
+        {record?.report && <p className="text-sm">{fileLink(record.report)}</p>}
+        {canUpload && <ValidatedForm className="space-y-2" onSubmit={event=>upload(event,"report")}>
+          <ValidatedLabel>{record?.report ? "Select replacement report" : "Select report"} <ValidatedInput
+            className={input} name="file" type="file" accept=".pdf,.png,.jpg,.jpeg" required disabled={!!busy}/>
+          </ValidatedLabel>
+          <button type="submit" className={secondary} disabled={!!busy}>{busy==="report" ? "Uploading…" : "Upload report"}</button>
+        </ValidatedForm>}
+      </section>
+      <section className="space-y-2 rounded-xl border p-4">
+        <h3 className="font-semibold">Supporting documents (optional)</h3>
+        {!!record?.supporting_documents?.length && <ul className="space-y-1 text-sm">
+          {record.supporting_documents.map(file=><li key={file.id}>{fileLink(file)}</li>)}
+        </ul>}
+        {canUpload && <ValidatedForm className="space-y-2" onSubmit={event=>upload(event,"supporting")}>
+          <ValidatedLabel>Select supporting document <ValidatedInput className={input}
+            name="file" type="file" accept=".pdf,.png,.jpg,.jpeg" required disabled={!!busy}/></ValidatedLabel>
+          <button type="submit" className={secondary} disabled={!!busy}>{busy==="supporting" ? "Uploading…" : "Upload supporting document"}</button>
+        </ValidatedForm>}
+      </section>
+    </div>}
+
+    {data && !data.completed && canUpload && <div className="space-y-2">
+      <p className="text-sm" id="pe-done-help">{data.assigned
+        ? record?.report ? "Marking Done makes this package eligible for Accounts acceptance." : "Upload the site confirmation report before clicking Done."
+        : "Only the assigned Project Engineer can mark Done."}</p>
+      <button type="button" className={primary} disabled={!!busy || !data.can_complete} aria-describedby="pe-done-help"
+        onClick={()=>void send("/complete","done",currentVersions(),"PE Site Confirmation marked Done.")}>{busy==="done" ? "Saving…" : "Done"}</button>
+    </div>}
+    {!!data?.history.length && data.history.some(event=>event.after.revision !== record?.revision) && <details className="rounded-xl border p-4 text-sm">
+      <summary className="cursor-pointer font-semibold">Earlier confirmation revisions</summary>
+      <ul className="mt-2 space-y-2">{data.history.filter(event=>event.after.revision !== record?.revision).map(event=><li key={event.id}>
+        <p>Revision {event.after.revision} · {event.reason}</p>
+        {event.after.report && fileLink(event.after.report)}
+        {event.after.supporting_documents?.map(file=><p key={file.id}>{fileLink(file)}</p>)}
+      </li>)}</ul>
+    </details>}
+    {data?.actions.includes("revise") && !data.completed && <button type="button" className={secondary} disabled={!!busy} onClick={()=>void send("","revision",
+      {version:record?.version??0,action:"revise",reason:"Start PE Site Confirmation for the current receipt"},"Confirmation updated to the current site receipt.")}>
+      Start confirmation for the current receipt
+    </button>}
+  </section>;
 }

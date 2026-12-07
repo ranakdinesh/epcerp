@@ -3,6 +3,7 @@ import type { DB } from '../../db';
 import { AppError } from '../../errors';
 import { isoDate } from '../core/validation';
 import { indiaDate } from '../../personal-tasks/validation';
+import { get as awardHandoff } from '../awards/repository';
 import * as sourcingRepo from '../sourcing/repository';
 import * as sourcingContext from '../sourcing/context';
 import { guard as sourcingGuard, sameSource as sourcingSame, released as sourcingReleased } from '../sourcing/policy';
@@ -25,9 +26,12 @@ import { store as qualityStore } from '../quality/repository';
 import { source as qualitySource } from '../quality/context';
 import { guard as qualityGuard, readiness, definitions } from '../quality/policy';
 import { sameSource } from '../orders/policy';
+import { technicalKitRecordedAt } from './technical-timing';
+import { latestInstant } from '../schedule/timestamps';
+import { currentMail } from '../clearance-mail/repository';
 import * as later from './later-records';
 import type { Evidence } from './types';
-const fact = (number: number, state = 'not_started', details = ''): Evidence => ({ number, state, details });
+const fact = (number: number, state = 'not_started', details = '', recorded_at?: string | null): Evidence => ({ number, state, details, ...(recorded_at ? { recorded_at } : {}) });
 const blocked = (number: number, details: string) => fact(number, 'blocked', details);
 function check(work: () => unknown) { try {
     work();
@@ -38,7 +42,7 @@ catch (e) {
         throw e;
     return false;
 } }
-export async function packageFacts(db: DB, p: string, id: string, includeClientPO = false) {
+export async function packageFacts(db: DB, p: string, id: string, includeClientPO = false, timing = false) {
     const out: Evidence[] = [], sourcing = await sourcingRepo.get(db, p, id);
     let loiCurrent = false;
     if (sourcing?.is_active) {
@@ -66,7 +70,7 @@ export async function packageFacts(db: DB, p: string, id: string, includeClientP
             else if (!isoDate(sourcing.loi_sent_date) || !sourcing.loi_channel || !sourcing.loi_dispatch_reference)
                 f = blocked(5, 'Actual LOI dispatch evidence is missing');
             else
-                f = fact(5, 'completed', issued.loi_reference);
+                f = fact(5, 'completed', issued.loi_reference, issued.released_at);
         }
         out.push(f);
         loiCurrent = f.state === 'completed';
@@ -92,16 +96,16 @@ export async function packageFacts(db: DB, p: string, id: string, includeClientP
             }
             const kit = required > 0 && required === received;
             if (kit)
-                Object.assign(tf[0], fact(6, 'completed', 'Required technical documents received with current file evidence'));
+                Object.assign(tf[0], fact(6, 'completed', 'Required technical documents received with current file evidence', timing ? await technicalKitRecordedAt(db, technical) : null));
             else if (any)
                 Object.assign(tf[0], fact(6, 'in_progress', 'Required technical kit remains incomplete'));
             const submitted = kit && technical.submission?.revision === technical.revision && isDeepStrictEqual(technical.documents, technical.submission.documents) && check(() => fileGuard(files, technical.submission!.file_id, technical.id, 'transmittal'));
             if (submitted)
-                Object.assign(tf[1], fact(7, 'completed', technical.submission!.reference));
+                Object.assign(tf[1], fact(7, 'completed', technical.submission!.reference, technical.submission!.submitted_at));
             if (technical.state === 'revision_required')
                 Object.assign(tf[1], blocked(7, technical.team_review?.remarks || 'Project team requires a revised technical submission'));
             if (readyWithEvidence(technical, files))
-                Object.assign(tf[2], fact(8, 'completed', technical.approval!.reference));
+                Object.assign(tf[2], fact(8, 'completed', technical.approval!.reference, technical.approval!.recorded_at));
             else if (technical.state === 'rejected')
                 Object.assign(tf[2], blocked(8, technical.approval?.remarks || 'Client technical approval rejected'));
             else if (submitted || technical.team_review || technical.approval)
@@ -109,17 +113,21 @@ export async function packageFacts(db: DB, p: string, id: string, includeClientP
         }
     }
     out.push(...tf);
-    const order = await ordersRepo.get(db, p, id);
+    const award = sourcing?.award_reference && sourcing.decision_snapshot?.offer.pricing_mode === 'group_total'
+        ? await awardHandoff(db, p, sourcing.award_reference)
+        : null;
+    const orderPackage = award?.packages[0]?.id ?? id;
+    const order = await ordersRepo.get(db, p, orderPackage);
     let orderFact = fact(9);
     if (order?.is_active) {
-        if (order.project_id !== p || order.package_id !== id || order.source_snapshot.project_id !== p || order.source_snapshot.package_id !== id)
+        if (order.project_id !== p || order.package_id !== orderPackage || order.source_snapshot.project_id !== p || order.source_snapshot.package_id !== orderPackage)
             orderFact = blocked(9, 'Recorded order does not match the reporting scope');
         else if (order.state === 'draft')
             orderFact = fact(9, 'in_progress', 'Purchase order draft awaits authorized release');
         else {
             try {
-                const issued = await orderReleased(db, p, id);
-                orderFact = fact(9, 'completed', issued.number);
+                const issued = await orderReleased(db, p, orderPackage);
+                orderFact = fact(9, 'completed', issued.number, issued.released_at);
             }
             catch (e) {
                 if (!(e instanceof AppError))
@@ -130,28 +138,30 @@ export async function packageFacts(db: DB, p: string, id: string, includeClientP
     }
     out.push(orderFact);
     if (includeClientPO)
-        out.push(fact(21, order ? order.state === 'released' || clientCleared(order) && loiCurrent && tf[2].state === 'completed' ? 'completed' : 'in_progress' : 'not_started', 'Client stamp/sign on the exact draft PO'));
-    const acceptance = await acceptanceRepo.get(db, p, id);
+        out.push(fact(21, order ? order.state === 'released' || clientCleared(order) && loiCurrent && tf[2].state === 'completed' ? 'completed' : 'in_progress' : 'not_started', 'Client stamp/sign on the exact draft PO', order?.client_approval.recorded_at));
+    const acceptance = await acceptanceRepo.get(db, p, orderPackage);
     let af = fact(10);
     if (acceptance?.is_active) {
-        const current = await acceptanceSource(db, p, id);
-        if (!current.order || acceptance.project_id !== p || acceptance.package_id !== id || !isDeepStrictEqual(acceptance.order_snapshot, current.order))
+        const current = await acceptanceSource(db, p, orderPackage);
+        if (!current.order || acceptance.project_id !== p || acceptance.package_id !== orderPackage || !isDeepStrictEqual(acceptance.order_snapshot, current.order))
             af = blocked(10, 'Vendor response does not match the current released order');
+        else if (acceptance.response.status === 'pending' && acceptance.response.dispatched_date)
+            af = fact(10, 'in_progress', 'PO email recorded, awaiting vendor acceptance');
         else if (acceptance.response.status !== 'pending') {
             if (!check(() => acceptanceValidate({ version: acceptance.version, action: 'record', reason: 'Validate stored reporting evidence', response: acceptance.response })) || acceptance.response.accepted_date < acceptance.order_snapshot.date)
                 af = blocked(10, 'Recorded vendor acknowledgement evidence is incomplete');
             else if (acceptance.response.status === 'accepted')
-                af = fact(10, 'completed', acceptance.response.document_reference);
+                af = fact(10, 'completed', acceptance.response.document_reference, acceptance.updated_at);
             else
                 af = blocked(10, 'Vendor acknowledgement has unresolved exceptions');
         }
     }
     out.push(af);
-    const advance = await advancesRepo.get(db, p, id);
+    const advance = await advancesRepo.get(db, p, orderPackage);
     if (advance?.is_active) {
-        const src = await advancesSource(db, p, id), s = { ...src, available: true, blockers: [] };
+        const src = await advancesSource(db, p, orderPackage), s = { ...src, available: true, blockers: [] };
         let f = fact(11);
-        if (!check(() => advancesGuard(s)) || advance.project_id !== p || advance.package_id !== id || !advancesSame(advance.source_snapshot, s))
+        if (!check(() => advancesGuard(s)) || advance.project_id !== p || advance.package_id !== orderPackage || !advancesSame(advance.source_snapshot, s))
             f = blocked(11, 'Advance evidence does not match the current order, acceptance and supplier verification');
         else if (advance.state === 'rejected')
             f = blocked(11, 'Finance rejected this advance request');
@@ -171,7 +181,7 @@ export async function packageFacts(db: DB, p: string, id: string, includeClientP
             else if (advance.state === 'requested' || advance.state === 'approved')
                 f = fact(11, 'in_progress', advance.state === 'requested' ? 'Awaiting Finance review' : 'Awaiting payment evidence');
             else
-                f = fact(11, advance.state === 'not_applicable' ? 'not_applicable' : 'completed', advance.state === 'not_applicable' ? advance.details.notes : advance.details.request_no);
+                f = fact(11, advance.state === 'not_applicable' ? 'not_applicable' : 'completed', advance.state === 'not_applicable' ? advance.details.notes : advance.details.request_no, advance.state === 'not_applicable' ? advance.reviewed_at : advance.updated_at);
         }
         out.push(f);
     }
@@ -182,7 +192,7 @@ export async function packageFacts(db: DB, p: string, id: string, includeClientP
         if (!check(() => inspectionGuard(s)) || ir.project_id !== p || ir.package_id !== id || !sameSource(ir.source_snapshot, s))
             f = blocked(12, 'Inspection evidence does not match the current PO, acceptance and approved technical kit');
         else if (ir.inspection.status === 'cleared')
-            f = check(() => cleared(ir, s)) ? fact(12, 'completed', ir.inspection.findings) : blocked(12, 'Stored inspection clearance evidence is incomplete');
+            f = check(() => cleared(ir, s)) ? fact(12, 'completed', ir.inspection.findings, ir.updated_at) : blocked(12, 'Stored inspection clearance evidence is incomplete');
         else if (ir.inspection.status === 'rejected')
             f = blocked(12, ir.inspection.findings);
         else if (['call_received', 'scheduled'].includes(ir.inspection.status))
@@ -201,7 +211,9 @@ export async function packageFacts(db: DB, p: string, id: string, includeClientP
         else {
             const ready = readiness(q, s, indiaDate(new Date()));
             if (ready.ready)
-                f = fact(14, 'completed', 'All required certificates are verified and valid');
+                f = fact(14, 'completed', q.supporting_documents ? 'Supporting documents marked Done' : 'All required certificates are verified and valid',
+                    q.supporting_documents?.done_at ?? latestInstant(q.certificates.filter(cert => cert.verified).map(cert => cert.verified_at)));
+            else if (q.supporting_documents) f = fact(14, 'in_progress', ready.blockers.join('; '));
             else {
                 f.details = ready.blockers.join('; ');
                 const codes = q.certificates.map(c => c.code), flags = q.certificates.filter(c => c.verified).length;
@@ -212,8 +224,12 @@ export async function packageFacts(db: DB, p: string, id: string, includeClientP
             }
         }
         out.push(f);
+        if (includeClientPO && f.state === 'completed') {
+            const mail = await currentMail(db, q.id, q.version, timing);
+            if (mail?.state === 'sent') out.push(fact(22, 'completed', 'Client dispatch-clearance email recorded', mail.completed_at));
+        }
     }
-    for (const read of [later.clearance, later.dispatch, later.receipts, later.grns, later.engineer, later.accounts])
+    for (const read of [later.clearance, later.dispatch, later.receipts, later.engineer, later.accounts])
         out.push(await read(db, p, id));
     return out;
 }

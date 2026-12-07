@@ -6,8 +6,11 @@ import { indiaDate } from '../../personal-tasks/validation';
 import type { Actor } from '../core/access';
 import type { Capabilities } from '../inspections/types';
 import type { Record, Dispatch, Source, Command } from './types';
+import { indiaInstant } from '../core/time';
+import { clockTime } from './schedule';
+
 export const forbidden = () => new PurchaseError(403, 'Current dispatch permission and Step 16 scope are required');
-export const missing = () => new PurchaseError(404, 'Dispatch or current client MDCC not found');
+export const missing = () => new PurchaseError(404, 'Dispatch or current client clearance not found');
 export const stale = () => new PurchaseError(409, 'Dispatch or client clearance evidence changed; retain your draft, reload and review');
 export function guard(s: Source) { if (!s.available || s.blockers.length)
     invalid('source', 'Resolve current quality, IRN and project/package blockers first'); for (const v of [s.project_id, s.package_id, s.clearance_id, s.quality_id, s.report_id, s.order_id, s.inspection_id])
@@ -27,10 +30,14 @@ else if (q.action === 'revise') {
 }
 else
     invalid('action', 'Choose record or revise'); return q; }
-export function dispatch(q: Dispatch, s: Source, today: string) { const out = { ...q }; if (!['pending', 'dispatched'].includes(q.status))
+export function dispatch(q: Dispatch, s: Source, today: string, currentTime: string) { const out = { ...q }; if (!['pending', 'dispatched'].includes(q.status))
     invalid('status', 'Choose pending or dispatched'); for (const [field, n, required] of [['transporter_name', 300, q.status === 'dispatched'], ['lr_number', 200, q.status === 'dispatched'], ['vehicle_number', 100, false], ['eway_bill_number', 200, false], ['invoice_number', 200, false], ['driver_contact', 100, false], ['file_name', 500, false]] as const)
     out[field] = text(field, out[field], n, required); if (out.dispatch_date && (!isoDate(out.dispatch_date) || out.dispatch_date < s.clearance_date || out.dispatch_date > today) || q.status === 'dispatched' && !out.dispatch_date)
-    invalid('dispatch_date', 'Use the actual dispatch date on or after client clearance and not in the future'); for (const field of ['lr_date', 'invoice_date'] as const)
+    invalid('dispatch_date', 'Use the actual dispatch date on or after client clearance and not in the future');
+    if (out.dispatch_time && (!clockTime(out.dispatch_time) || !out.dispatch_date ||
+        out.dispatch_date === today && out.dispatch_time > currentTime))
+        invalid('dispatch_time', 'Use an actual dispatch time in India Standard Time, with a date and at or before the current time');
+    for (const field of ['lr_date', 'invoice_date'] as const)
     if (out[field] && (!isoDate(out[field]) || out[field] > today))
         invalid(field, 'Use a real nonfuture document date'); if (out.eway_bill_valid_until && !isoDate(out.eway_bill_valid_until))
     invalid('eway_bill_valid_until', 'Use a real e-way bill validity date'); return out; }
@@ -47,12 +54,13 @@ const blank = (): Dispatch => ({ status: 'pending', dispatch_date: '', transport
 export function apply(base: Record | null, a: Actor, c: Capabilities, raw: Command, s: Source, at: string, newID: string): Record { const q = validate(raw); can(base, a, c, q.action, s); if (q.version !== (base?.version ?? 0))
     throw stale(); const out: Record = base ? structuredClone(base) : { id: newID, project_id: s.project_id, package_id: s.package_id, version: 0, revision: 1, source_snapshot: structuredClone(s), dispatch: blank(), is_active: true, created_at: at, updated_at: at, created_by_id: a.id, updated_by_id: a.id }; id(out.id); id(a.id); if (q.action === 'revise') {
     out.revision++;
+    delete out.lr_docket;
     out.source_snapshot = structuredClone(s);
     out.dispatch = blank();
 }
 else
-    out.dispatch = dispatch(q.dispatch!, s, indiaDate(new Date(at))); out.version = q.version + 1; out.updated_at = at; out.updated_by_id = a.id; return out; }
+    out.dispatch = dispatch(q.dispatch!, s, indiaDate(new Date(at)), indiaInstant(at).slice(11, 16)); out.version = q.version + 1; out.updated_at = at; out.updated_by_id = a.id; return out; }
 export function dispatched(r: Record | null, s: Source) { guard(s); if (!r?.is_active)
     throw missing(); if (r.project_id !== s.project_id || r.package_id !== s.package_id || !sameSource(r.source_snapshot, s))
     throw stale(); if (r.version < 1 || r.revision < 1 || r.dispatch.status !== 'dispatched')
-    invalid('dispatch', 'Current issued Material dispatch is required'); dispatch(r.dispatch, s, indiaDate(new Date(r.updated_at))); return structuredClone(r); }
+    invalid('dispatch', 'Current issued Material dispatch is required'); dispatch(r.dispatch, s, indiaDate(new Date(r.updated_at)), indiaInstant(r.updated_at).slice(11, 16)); return structuredClone(r); }

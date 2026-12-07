@@ -19,6 +19,7 @@ const ProcurementDashboard = dynamic(()=>import("@/components/dashboard/procurem
 const PersonalTasks = dynamic(()=>import("@/components/tasks/personal-tasks").then(m=>m.PersonalTasks),{loading});
 const AdvanceRequests = dynamic(()=>import("@/components/purchase-fms/advance-requests").then(m=>m.AdvanceRequests),{loading});
 const QuotationRequests = dynamic(()=>import("@/components/purchasing/quotation-requests").then(m=>m.QuotationRequests),{loading});
+const AssignedReceipts = dynamic(() => import("@/components/purchase-fms/assigned-receipts").then(m => m.AssignedReceipts), { loading });
 const PurchaseFMS = dynamic(() => import("@/components/purchase-fms/purchase-fms").then(m => m.PurchaseFMS), { loading });
 const ProcessMap = dynamic(() => import("@/components/processes/process-map").then(m => m.ProcessMap), { loading });
 const Projects = dynamic(() => import("@/components/projects/project-ownership-workspace").then(m => m.ProjectOwnershipWorkspace), { loading });
@@ -47,6 +48,7 @@ const navigation = [
   {screen:"organisation",label:"Organisation",group:"Administration",permission:"admin.organisation.view"},
   {screen:"offboarding",label:"Handovers & deactivation",group:"Administration",permission:"account.offboarding.read"},
   {screen:"holidays",label:"Holiday calendar",group:"Global masters",permission:"settings.holidays.view"},
+  { screen: "material-receipts", label: "Site Material Receipts", group: "Project delivery", permission: "projects.purchase_site_receipts.read" },
   { screen: "purchase-fms", label: "Purchase FMS", group: "Project delivery", permission: "projects.purchase_workflow.view" },
   { screen: "tender-fms", label: "Tender FMS", group: "Project delivery", permission: "tenders.register.view" },
   { screen: "projects", label: "Projects", group: "Project delivery", permission: "projects.master.view" },
@@ -63,7 +65,7 @@ const navigation = [
   { screen: "users", label: "Users", group: "Administration", permission: "admin.users.view" },
   { screen: "roles", label: "Roles & permissions", group: "Administration", permission: "admin.roles.view" },
 ] as const;
-const icons = {"application-settings":Cog6ToothIcon,"tsc-formats":FolderIcon,offboarding:UsersIcon,organisation:BuildingOfficeIcon,"my-team":UsersIcon,"my-tasks":FolderIcon,"purchase-advances":ShieldCheckIcon, "quotation-approvals":ShieldCheckIcon, inbox:EnvelopeIcon, holidays:MapIcon, "purchase-fms": FolderIcon, "tender-fms": FolderIcon, items: TagIcon, manufacturers: BuildingOfficeIcon, categories: TagIcon, projects: FolderIcon, clients: BuildingOfficeIcon, suppliers: BuildingOfficeIcon, "client-types": TagIcon, industries: GlobeAsiaAustraliaIcon, states: MapIcon, cities: MapPinIcon, users: UsersIcon, roles: ShieldCheckIcon };
+const icons = {"application-settings":Cog6ToothIcon,"tsc-formats":FolderIcon,offboarding:UsersIcon,organisation:BuildingOfficeIcon,"my-team":UsersIcon,"my-tasks":FolderIcon,"purchase-advances":ShieldCheckIcon, "quotation-approvals":ShieldCheckIcon, inbox:EnvelopeIcon, holidays:MapIcon, "purchase-fms": FolderIcon, "material-receipts": MapPinIcon, "tender-fms": FolderIcon, items: TagIcon, manufacturers: BuildingOfficeIcon, categories: TagIcon, projects: FolderIcon, clients: BuildingOfficeIcon, suppliers: BuildingOfficeIcon, "client-types": TagIcon, industries: GlobeAsiaAustraliaIcon, states: MapIcon, cities: MapPinIcon, users: UsersIcon, roles: ShieldCheckIcon };
 function subscribePreference(cb: () => void) { window.addEventListener("epcerp-preference", cb); window.addEventListener("storage", cb); return () => { window.removeEventListener("epcerp-preference", cb); window.removeEventListener("storage", cb); }; }
 function preference(key: string) { try { return localStorage.getItem(key); } catch { return null; } }
 function savePreference(key: string, value: string) { try { localStorage.setItem(key, value); } catch {} window.dispatchEvent(new Event("epcerp-preference")); }
@@ -90,7 +92,8 @@ export default function DashboardPage() {
     ? undefined : processForScreen(screen);
   const mapSelected = Boolean(process && (params.get("view") === "map"));
   const workPackages = process?.screen === "purchase-fms" && params.get("work") === "packages";
-  const processStep = process ? availableProcessStep(process, params.get("step")) : undefined;
+  const scheduleSelected = process?.screen === "purchase-fms" && params.get("work") === "schedule";
+  const processStep = process && !scheduleSelected ? availableProcessStep(process, params.get("step")) : undefined;
   async function logout() {
     const response = await fetch("/api/auth/logout", { method: "POST" });
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- discard authenticated router state after cookies are cleared
@@ -113,8 +116,8 @@ export default function DashboardPage() {
       <dialog ref={mobileNav} className="go-mobile-navigation" aria-label="Navigation" onClick={e => { if (e.target === e.currentTarget && e.clientX > e.currentTarget.getBoundingClientRect().right) mobileNav.current?.close(); }}><div className="go-dialog-header"><strong>{process?.label ?? "Workspace"}</strong><button type="button" aria-label="Close navigation" className="go-icon-button" onClick={() => mobileNav.current?.close()}><XMarkIcon /></button></div><nav aria-label={process ? `${process.label} mobile process navigation` : "Mobile navigation"} className="go-navigation">{navLinks(true)}</nav></dialog>
       {account && <PersonalAccountDialog key={account} mode={account} close={() => { setAccount(null); accountMenu.current?.querySelector("summary")?.focus(); }} />}
       <main id="workspace-content" className="go-content">
-        {process && <nav aria-label="Breadcrumb" className="go-process-breadcrumb"><Link href="/dashboard">Workspace</Link><span aria-hidden="true">/</span><Link href={process.screen === "purchase-fms" ? "/dashboard?screen=purchase-fms" : process.screen === "tender-fms" ? "/dashboard?screen=tender-fms" : `/dashboard?screen=${process.screen}`}>{process.label}</Link><span aria-hidden="true">/</span><span aria-current="page">{mapSelected ? "Process map" : workPackages ? "Purchase work packages" : processStep?.label}</span></nav>}
-        {screen === "my-tasks" ? <PersonalTasks/> : screen === "purchase-advances" ? <AdvanceRequests/> : screen === "quotation-approvals" ? <QuotationRequests/> : screen === "purchase-fms" ? <PurchaseFMS allowedScreens={visible.map(item=>item.screen)} /> : process && mapSelected ? <ProcessMap key={process.screen} process={process} allowedScreens={visible.map(item=>item.screen)} /> : screen === "overview" ? (permissions.has("system:admin")||(permissions.has("projects.purchase_workflow.view")&&permissions.has("projects.purchase_workflow.read"))) ? <ProcurementDashboard/> : <>
+        {process && <nav aria-label="Breadcrumb" className="go-process-breadcrumb"><Link href="/dashboard">Workspace</Link><span aria-hidden="true">/</span><Link href={process.screen === "purchase-fms" ? "/dashboard?screen=purchase-fms" : process.screen === "tender-fms" ? "/dashboard?screen=tender-fms" : `/dashboard?screen=${process.screen}`}>{process.label}</Link><span aria-hidden="true">/</span><span aria-current="page">{mapSelected ? "Process map" : workPackages ? "Purchase work packages" : scheduleSelected ? "Purchase schedule" : params.get("work")==="grn-history" || params.get("step")==="PUR-18" ? "GRN archive" : processStep?.label}</span></nav>}
+        {screen === "material-receipts" ? <AssignedReceipts/> : screen === "my-tasks" ? <PersonalTasks/> : screen === "purchase-advances" ? <AdvanceRequests/> : screen === "quotation-approvals" ? <QuotationRequests/> : screen === "purchase-fms" ? <PurchaseFMS allowedScreens={visible.map(item=>item.screen)} /> : process && mapSelected ? <ProcessMap key={process.screen} process={process} allowedScreens={visible.map(item=>item.screen)} /> : screen === "overview" ? (permissions.has("system:admin")||(permissions.has("projects.purchase_workflow.view")&&permissions.has("projects.purchase_workflow.read"))) ? <ProcurementDashboard/> : <>
           <div className="go-page-heading"><p className="go-eyebrow">Project execution workspace</p><h1>Work, decisions and follow-through.</h1></div>
           <section className="go-available" aria-labelledby="available-heading"><h2 id="available-heading">Available workspaces</h2>
             {visible.length ? <ul>{visible.map(item => <li key={item.screen}><Link href={`/dashboard?screen=${item.screen}`}>{item.label}<span aria-hidden="true"> →</span></Link><span>{item.group}</span></li>)}</ul> : <p>Your account has no directory workspace access. Contact your administrator.</p>}

@@ -10,10 +10,12 @@ import { project } from '../core/access';
 import { now } from '../core/time';
 import { indiaDate } from '../../personal-tasks/validation';
 import { object, string, version, invalid } from '../core/validation';
+import { releasedOrderDelivery } from '../orders/delivery';
 import { id } from '../sourcing/values';
 import { can, accessGuard, missing, stale, apply, financeReady, validate, forbidden } from './policy';
 import type { Command, Details, Payment } from './types';
 import { decide } from './finance';
+import { queueAdvanceEmails } from './email';
 import * as context from './context';
 import * as repo from './repository';
 export function input(raw: Record<string, unknown>): Command { const r = object(raw, ['version', 'action', 'reason', 'details', 'payment']), c: Command = { version: version(r.version ?? 0), action: string(r.action, 'action', ''), reason: string(r.reason, 'reason', ''), details: null, payment: null }; if (r.details != null) {
@@ -34,7 +36,8 @@ export async function workspaceBound(db: DB, a: Actor, p: string, id: string) { 
         can(record, a, caps, action, source);
         actions.push(action);
     }
-    catch { } return { record, source, actions, history: record && caps.scoped ? await repo.history(db, record.id) : [], task_only: !caps.scoped }; }
+    catch { } const delivery_schedule = await releasedOrderDelivery(db, p, source.order_id, source.order_version);
+    return { record, source, delivery_schedule, actions, history: record && caps.scoped ? await repo.history(db, record.id) : [], task_only: !caps.scoped }; }
 export async function workspace(token: string, p: string, record: string) { return transaction(async (db) => { const a = await context.actor(db, token); id(p); id(record); return workspaceBound(db, a, p, record); }); }
 export async function execute(token: string, p: string, record: string, raw: Record<string, unknown>, evidence?: StageUpload) { return transaction(async (db) => { const a = await context.actor(db, token); id(p); id(record); const q = input(raw), caps = await context.access(db, a, p, record); accessGuard(a, caps, q.action); const before = await repo.get(db, p, record); if (q.version !== (before?.version ?? 0))
     throw stale(); const source = await context.source(db, p, record); if (source.project_id !== p || source.package_id !== record)
@@ -61,6 +64,12 @@ if (q.action === 'submit') {
     const link = `/dashboard?screen=purchase-advances&project=${p}&package=${record}`;
     for (const reviewer of reviewers)
         await purchaseAdvanceNotice(db, event, reviewer, `Advance request ready for Finance review · ${saved.details.request_no}`, link);
+    if (saved.details.kind === 'payment') await queueAdvanceEmails(db, event);
+}
+if (q.action === 'disburse') {
+    const link = `/dashboard?screen=purchase-fms&project=${p}&step=PUR-11&package=${record}`;
+    await purchaseAdvanceNotice(db, event, saved.submitted_by_id, `Advance payment recorded · ${saved.details.request_no}`, link);
+    await queueAdvanceEmails(db, event);
 }
 return workspaceBound(db, a, p, record); }); }
 export async function queue(token: string, offset = 0) { return transaction(async (db) => { const a = await context.actor(db, token); if (!a.allows('accounts.purchase_advances.view') || !a.allows('accounts.purchase_advances.read'))

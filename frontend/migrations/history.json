@@ -19,5 +19,47 @@
   },
   "000125_superadmin_award_handoff.up.sql": {
     "sha256": "ead5b3534c5c8b6bc3254cbb026609cae7e148c92064888165f8519f9c315b37"
+  },
+  "000126_lump_sum_finance_approval.up.sql": {
+    "sha256": "c32c5990bb3b1e9f3a01b5b731981456ac9e087f16e89ab22e0ff6c537027b8e"
+  },
+  "000127_lump_sum_purchase_budget.up.sql": {
+    "sha256": "89a3f2e4e084d74eb0e67d9af61f5308249dcc7c1cb85fc140fdd59c062481be"
+  },
+  "000128_purchase_advance_emails.up.sql": {
+    "sha256": "e2e0434546530b27b26d6b3a60bf9e731b7473d1683b0820deb4b764b4f44aab"
+  },
+  "000129_purchase_advance_payment_confirmation.up.sql": {
+    "sha256": "69e49485a57d6b9976b9c7ed8284f065a0501ef6961b6f25e6eead0cb3f60d46"
+  },
+  "000130_purchase_group_item_inspections.up.sql": {
+    "sha256": "d2b636055f11bcad6f36f6804bb2b27c389cba497b1873c47185511ce74d7577"
+  },
+  "000131_dispatch_supporting_documents.up.sql": {
+    "sha256": "80648b29acedfa0b239affb1c7c30f0aee7961cb3398746515125fb96e999a0b"
+  },
+  "000132_purchase_dispatch_clearance_mail.up.sql": {
+    "sha256": "28965f91bf685be16cd0cb3b7d6fd2934672465f273617d21fdbf752f8003d3d"
+  },
+  "000133_purchase_dispatch_lr_docket.up.sql": {
+    "sha256": "0f04914e787eb6ce3aadce489fc92555fa45fe88e42ce322f57ca02d9548eb4a"
+  },
+  "000134_site_receipt_delivery_evidence.up.sql": {
+    "sha256": "8421438be11be125b0097f47c84f21777f019a6446df8a60e693180880a076ca"
+  },
+  "000135_purchase_receipt_to_engineer.up.sql": {
+    "sha256": "c02667c20c13cda281904ee83baed02358740767e7c956d31511cca21b256640"
+  },
+  "000136_pe_confirmation_report.up.sql": {
+    "sha256": "7335a77eda4f978a5e8973d0618658f23fde8402ddc94f20dc317e179defcb69"
+  },
+  "000137_purchase_schedule_loa.up.sql": {
+    "sha256": "7b7716ff9c4bb97b3eba9fcd28d69561ed32bc7e56cd5506486b002b393c4673"
+  },
+  "000138_purchase_clearance_mail_completed_at.up.sql": {
+    "sha256": "0352d0ce1d65ad36ce4c80dd06bb7ef6a5aeb7f6c209cea171f069b9e79f75ec"
+  },
+  "000139_purchase_order_advance_notice.up.sql": {
+    "sha256": "34c3f165beec46619356281359de1a6d7db111ec2d0314a01d7f615c7f41b988"
   }
 }

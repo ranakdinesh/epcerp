@@ -28,7 +28,26 @@ export type Technical = {
     qap_approved: boolean;
     conditions_closed: boolean;
 };
+export type GroupScope = {
+    attempt_id: string;
+    project_number: string;
+    group_name: string;
+    quotation: string;
+    finance_approved_date: string;
+    delivery_terms: string;
+    items: {
+        package_id: string;
+        item_id: string;
+        sku: string;
+        description: string;
+        uom: string;
+        quantity: string;
+        warranty: string;
+        technical: Technical;
+    }[];
+};
 export type Facts = {
+    group_scope?: GroupScope;
     project_id: string;
     package_id: string;
     project_name: string;
@@ -65,6 +84,10 @@ export type Source = Facts & {
     blockers: string[];
 };
 export type Details = {
+    confirmed_delivery_days?: string;
+    delivery_months?: string;
+    delivery_from_po_date?: true;
+    notify_accounts_on_release?: true;
     date: string;
     issuer_name: string;
     issuer_address: string;

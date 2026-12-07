@@ -15,6 +15,7 @@ import {ProcurementCharts} from "./procurement-charts";
 import {ProcurementTaskPanel} from "./procurement-task-panel";
 import {useDashboardSource} from "./use-dashboard-source";
 import {greetingAt,taskAttention} from "./dashboard-model";
+import {DelayBadge} from "@/components/purchase-fms/dispatch-comparison";
 import {projectStatus} from "@/components/projects/project-status";
 import "./procurement-dashboard.css";
 type TaskPage={quotation_tasks?:QuotationTask[];rows:PersonalTask[];total:number};
@@ -55,7 +56,7 @@ export function ProcurementDashboard({purchaseEntry=false}:{purchaseEntry?:boole
  <DataGrid<PurchaseProject> label={projects.data?.portfolio?"Purchasing projects":"Assigned purchasing projects"} rows={projectRows} loading={projects.loading} remote={{total:projects.data?.total??0,onChange:changed}} initialSort="number" columns={[
  {key:"number",label:"Project",value:r=>r.project_number,render:r=><Link className="go-dashboard-text-link" href={purchaseProjectHref(r.id,r.next_step)}>{r.project_number}</Link>},
  {key:"name",label:"Project name",value:r=>r.name},
- {key:"state",label:"Status",value:projectStatus,render:r=><GridStatus value={projectStatus(r)}/>},
+ {key:"state",label:"Status",value:projectStatus,render:r=><div className="flex flex-wrap items-center gap-2"><GridStatus value={projectStatus(r)}/>{r.dispatch_delayed&&<DelayBadge>Dispatch delayed</DelayBadge>}</div>},
  {key:"approval",label:"Quotation approvals",sortable:false,value:r=>r.pending_approval_groups||r.returned_groups||r.approved_groups||0,render:r=><span>{r.returned_groups?`${r.returned_groups} returned · `:""}{r.pending_approval_groups?`${r.pending_approval_groups} waiting for approval · `:""}{r.approved_groups?`${r.approved_groups} approved`:!r.pending_approval_groups&&!r.returned_groups?"Not submitted":""}</span>},
  {key:"progress",label:"Purchase progress",sortable:false,value:r=>r.progress_percent??"Not recorded",render:r=><RecordedProgress value={r.progress_percent}/>},
  ]} actions={r=><GridAction label={`Open purchasing for ${r.name}`} onClick={()=>router.push(purchaseProjectHref(r.id,r.next_step))}/>}/>
