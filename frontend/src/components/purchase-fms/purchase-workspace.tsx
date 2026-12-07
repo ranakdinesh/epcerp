@@ -16,7 +16,7 @@ import {IndentExecution} from "./formal-indents";
 import {useEffect,useState} from "react";
 import Link from "next/link";
 import {ProcessMap} from "@/components/processes/process-map";
-import {purchaseProcess} from "@/components/processes/process-directory";
+import {purchasePrerequisites,purchaseProcess} from "@/components/processes/process-directory";
 import {read,type Context} from "./data";
 export function PurchaseWorkspace({project,map,allowedScreens}:{project:string;map:boolean;allowedScreens:readonly string[]}){
  const params=useSearchParams(),router=useRouter(),user=useAuthenticatedUser();
@@ -43,10 +43,9 @@ export function PurchaseWorkspace({project,map,allowedScreens}:{project:string;m
  const canReadArchive=user.permissions.includes("system:admin")||user.permissions.includes("projects.purchase_grns.read");
  const later=stage>=4||work==="sourcing"||work==="technical"||work==="packages";
  const completed=p.completed_steps??[];
- const stageOrder=[1,2,3,4,5,6,7,8,21,9,10,11,12,13,14,22,15,16,17,19,20];
- const position=stageOrder.indexOf(step==="PUR-PO-CLIENT"?21:stage);
- const prerequisites=step==="PUR-VENDORS"||stage===2||stage===3?[1]
-   :position>=0?stageOrder.slice(0,position):later?[1,2,3]:[];
+ const number=step==="PUR-PO-CLIENT"?21:stage;
+ const prerequisites=step==="PUR-VENDORS"?purchasePrerequisites(0)
+   :number ? purchasePrerequisites(number) : later?[1,2,3]:[];
  const prerequisite=map?undefined:prerequisites.find(value=>!completed.includes(value));
  const prerequisiteStep=prerequisite===21?"PUR-PO-CLIENT":prerequisite===22?"PUR-CLEARANCE-MAIL":`PUR-${String(prerequisite).padStart(2,"0")}`;
  const prerequisiteUrl=new URLSearchParams({screen:"purchase-fms",project,step:prerequisiteStep});

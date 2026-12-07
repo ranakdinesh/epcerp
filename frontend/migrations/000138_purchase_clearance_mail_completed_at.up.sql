@@ -1,0 +1,1 @@
+ALTER TABLE public.purchase_dispatch_clearance_mail ADD COLUMN completed_at timestamptz;

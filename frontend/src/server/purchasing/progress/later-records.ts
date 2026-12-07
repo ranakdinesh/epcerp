@@ -13,6 +13,7 @@ type Record<S> = {
     project_id: string;
     package_id: string;
     is_active: boolean;
+    updated_at: string;
     source_snapshot: S;
 };
 // Reporting alone ignores live availability flags. Current owned source identities and
@@ -49,7 +50,7 @@ catch (e) {
     if (!(e instanceof AppError))
         throw e;
     return { ...out, state: 'blocked', details: c.incomplete ?? 'Stored completion evidence is incomplete' };
-} return { ...out, state: 'completed', details: c.details(r) }; }
+} return { ...out, state: 'completed', details: c.details(r), recorded_at: r.updated_at }; }
 import { store as reportsStore } from '../inspection-reports/repository';
 import { source as reportsSource } from '../inspection-reports/context';
 import { guard as reportsGuard, issued as reportsFinal } from '../inspection-reports/policy';
@@ -69,14 +70,10 @@ import { store as accountsStore } from '../accounts-acceptance/repository';
 import { source as accountsSource } from '../accounts-acceptance/context';
 import { guard as accountsGuard, accepted as accountsFinal } from '../accounts-acceptance/policy';
 export const reports = (db: DB, p: string, id: string) => owned(db, p, id, { number: 13, get: reportsStore.get, source: reportsSource, guard: reportsGuard, pending: r => r.report.status === 'pending', complete: reportsFinal, details: r => r.report.irn_number, obsolete: 'Report evidence does not match the current cleared inspection', incomplete: 'Stored IR / IRN issuance evidence is incomplete' });
-export async function clearance(db: DB, p: string, id: string): Promise<Evidence> {
-    const record = await clearanceStore.get(db, p, id);
-    const fact = await owned(db, p, id, {
-        number: 15, get: async () => record, source: clearanceSource, guard: clearanceGuard,
-        pending: r => r.clearance.status === 'pending', complete: clearanceFinal, details: r => r.clearance.mdcc_ref,
-    });
-    return fact.state === 'completed' && record ? { ...fact, recorded_at: record.updated_at } : fact;
-}
+export const clearance = (db: DB, p: string, id: string) => owned(db, p, id, {
+    number: 15, get: clearanceStore.get, source: clearanceSource, guard: clearanceGuard,
+    pending: r => r.clearance.status === 'pending', complete: clearanceFinal, details: r => r.clearance.mdcc_ref,
+});
 export async function dispatch(db: DB, p: string, id: string): Promise<Evidence> {
     const record = await dispatchStore.get(db, p, id);
     const fact = await owned(db, p, id, {

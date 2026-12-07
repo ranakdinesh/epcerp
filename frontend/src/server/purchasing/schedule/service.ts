@@ -1,5 +1,10 @@
 import 'server-only';
 import { transaction, type DB } from '../../db';
+import { timeSQL, timestamp } from '../../inbox/repository';
+import { source as progressSource } from '../progress/source';
+import { vendorSelectionCompletedAt } from '../type-indents/service';
+import { tenderAwardPending } from '../core/tender-award';
+import { purchaseActuals } from './actuals';
 import { lower } from '../../tenders/intake/receipts';
 import { correct } from '../../projects/access';
 import { get, recordMetadataChange, type Project } from '../../projects/repository';
@@ -14,13 +19,37 @@ function canEdit(user: Actor, project: Project) {
     return user.allows('projects.master.read') && correct(user, project) && open(project) && project.purchase_enabled;
 }
 
-function result(user: Actor, project: Project) {
+async function result(db: DB, user: Actor, project: Project) {
+    const schedule = buildPurchaseSchedule(project.loa_date, project.planned_completion_date);
+    const { completedAt } = await progressSource(db, project.id, true);
+    const dates = (await db.query<{ enabled_at: string | null; awarded_at: string | null }>(`
+        SELECT (
+            SELECT after_snapshot->>'UpdatedAt'
+            FROM project_metadata_changes
+            WHERE project_id=$1 AND before_snapshot->>'PurchaseEnabled'='false'
+              AND after_snapshot->>'PurchaseEnabled'='true'
+            ORDER BY project_version LIMIT 1
+        ) AS enabled_at, (
+            SELECT ${timeSQL('max(c.updated_at)')}
+            FROM tender.bid_costings c JOIN tender.bidding_authorizations a
+                ON a.draft_id=c.draft_id AND a.project_id=c.project_id
+            WHERE c.project_id=$1 AND c.status='awarded'
+        ) AS awarded_at
+    `, [project.id])).rows[0];
+    const enabled = project.purchase_enabled ? dates.enabled_at ?? project.created_at : null;
+    const award = { pending: await tenderAwardPending(db, project.id), recorded_at: timestamp(dates.awarded_at) };
+    if (award.pending) award.recorded_at = null;
+    if (completedAt.has(1)) {
+        const selection = await vendorSelectionCompletedAt(db, project.id);
+        if (selection) completedAt.set(0, selection);
+    }
     return {
         loa_date: project.loa_date,
         planned_completion_date: project.planned_completion_date,
         version: project.version,
         can_edit: canEdit(user, project),
-        schedule: buildPurchaseSchedule(project.loa_date, project.planned_completion_date),
+        schedule,
+        actuals: purchaseActuals(completedAt, enabled, award, schedule, new Date()),
     };
 }
 
@@ -33,7 +62,7 @@ async function read(db: DB, user: Actor, target: string, lock = false) {
 export async function view(token: string, target: string) {
     return transaction(async db => {
         const user = await actor(db, token);
-        return result(user, await read(db, user, target));
+        return result(db, user, await read(db, user, target, true));
     });
 }
 
@@ -51,7 +80,7 @@ export async function save(token: string, target: string, input: Record<string, 
         const before = await read(db, user, target, true);
         if (!canEdit(user, before)) throw forbidden();
         if (before.version !== expected) throw new ProjectError(409, 'Project dates changed. Reload the schedule before saving.');
-        if (loaDate === before.loa_date && projectFinish === before.planned_completion_date) return result(user, before);
+        if (loaDate === before.loa_date && projectFinish === before.planned_completion_date) return result(db, user, before);
         if (before.planned_start_date && projectFinish < before.planned_start_date)
             invalid('planned_completion_date', 'Planned project finish must be on or after the existing planned start');
         if (before.site_handover_date && projectFinish > before.site_handover_date)
@@ -68,6 +97,6 @@ export async function save(token: string, target: string, input: Record<string, 
         ]);
         const saved = await get(db, before.id);
         await recordMetadataChange(db, before, saved, lower, reason, user.id);
-        return result(user, saved);
+        return result(db, user, saved);
     });
 }

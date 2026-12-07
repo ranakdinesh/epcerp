@@ -71,6 +71,14 @@ function completeSelection(sets: ItemSet[], items: ItemRow[], vendors: { id: str
     return items.length > 0 && remaining.size === 0;
 }
 
+export async function vendorSelectionCompletedAt(client: Parameters<typeof rows>[0], project: string) {
+    const [selection] = await rows<{item_sets: ItemSet[] | null; updated_at: Date}>(client,
+        'SELECT item_sets, updated_at FROM purchase_project_vendors WHERE project_id=$1', [project]);
+    if (!selection?.item_sets) return null;
+    const items = await finalisedItems(client, project);
+    return completeSelection(selection.item_sets, items, await purchaseVendors(client)) ? selection.updated_at.toISOString() : null;
+}
+
 export function chooseProjectVendors(token: string, target: string, input?: Record<string, unknown>) {
     return transaction(async client => {
         const user = await actor(client, token, ['projects.purchase_bo.read', permission]);

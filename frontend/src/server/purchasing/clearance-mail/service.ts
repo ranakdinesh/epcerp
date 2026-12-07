@@ -127,6 +127,7 @@ export async function send(token: string, project: string, pkg: string, raw: Rec
         // Transport timeouts can occur after acceptance. Require reconciliation before another send.
     }
     await transaction(db => db.query(`UPDATE purchase_dispatch_clearance_mail SET state=$2, reference=$3,
+        completed_at=CASE WHEN $2='sent' THEN clock_timestamp() ELSE NULL END,
         sent_date=CASE WHEN $2='sent' THEN (clock_timestamp() AT TIME ZONE 'Asia/Kolkata')::date ELSE NULL END
         WHERE id=$1 AND state='sending'`, [job.attempt, state, reference]));
     return workspace(token, project, pkg);
