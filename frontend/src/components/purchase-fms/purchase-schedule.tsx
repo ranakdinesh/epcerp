@@ -4,6 +4,9 @@ import Link from "next/link";
 import { useEffect, useState, type SubmitEvent } from "react";
 import { ValidatedForm, ValidatedInput, ValidatedLabel, ValidatedTextarea } from "@/components/ui/validated-controls";
 import { displayServerErrors } from "@/components/ui/server-field-errors";
+import {purchaseProcess} from "@/components/processes/process-directory";
+import type {ActualPurchaseStep} from "@/server/purchasing/schedule/actuals";
+import {DelayBadge} from "./dispatch-comparison";
 import type { PlannedPurchaseStep, PurchaseSchedule } from "@/server/purchasing/schedule/plan";
 import { read, purchaseProjectHref } from "./data";
 import { PurchaseSectionHeader } from "./purchase-layout";
@@ -15,6 +18,7 @@ type ScheduleData = {
   version: number;
   can_edit: boolean;
   schedule: PurchaseSchedule | null;
+  actuals: ActualPurchaseStep[];
 };
 
 const dateFormat = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
@@ -24,7 +28,9 @@ const daysLabel = (days: number) => `${daysFormat.format(days)} ${days === 1 ? "
 
 function DateTime({value}: {value: string}) {
   const time = value.slice(11, 23);
-  const clock = time.endsWith(":00.000") ? time.slice(0, 5) : time.replace(/\.?0+$/, "");
+  const [hms, fraction = ""] = time.split(".");
+  const ending = fraction.replace(/0+$/, "");
+  const clock = ending ? `${hms}.${ending}` : hms.endsWith(":00") ? hms.slice(0, 5) : hms;
   return <time dateTime={value}>{dateLabel(value)} <span>{clock}</span></time>;
 }
 
@@ -82,6 +88,65 @@ function StepRow({step, project}: {step: PlannedPurchaseStep; project: string}) 
   </li>;
 }
 
+const actualLabels: Record<ActualPurchaseStep["status"], string> = {
+  waiting: "Waiting for prerequisites", unrecorded: "Start time unavailable", running: "In progress", overdue: "Overdue",
+  on_time: "On time", late: "Completed late", completed: "Completed",
+};
+
+function elapsedLabel(ms: number) {
+  if (ms > 0 && ms < 1000) return "<1 sec";
+  const seconds = Math.floor(ms / 1000);
+  const units = [[86400, "d"], [3600, "h"], [60, "min"], [1, "sec"]] as const;
+  return units.map(([unit, name], index) => {
+    const count = Math.floor((index ? seconds % units[index - 1][0] : seconds) / unit);
+    return count ? `${count} ${name}` : "";
+  }).filter(Boolean).join(" ") || "0 sec";
+}
+
+function ActualTimeline({actuals, project}: {actuals: ActualPurchaseStep[]; project: string}) {
+  const byStep = new Map(actuals.map(timing => [timing.code, timing]));
+  return <section className="purchase-schedule-steps" aria-labelledby="purchase-actual-heading">
+    <h3 id="purchase-actual-heading">Actual timing and delay</h3>
+    <p>Times are in IST. Time taken measures calendar time from availability to completion. Open steps show elapsed time so far.</p>
+    <div className="purchase-schedule-phase">
+      <div className="purchase-schedule-row purchase-schedule-column-labels" aria-hidden="true">
+        <span>Step</span><span>Available since</span><span>Planned / actual finish</span><span>Time taken / delay</span>
+      </div>
+      <ol className="purchase-schedule-list" aria-label="Actual purchase steps">
+        {purchaseProcess.steps.map(step => {
+          const actual = byStep.get(step.code);
+          if (!actual) return null;
+          return <li key={step.code} className="purchase-schedule-row purchase-actual-row">
+            <div className="purchase-schedule-task">
+              <span aria-hidden="true">{step.number}</span>
+              <div><Link href={purchaseProjectHref(project, step.code)}>{step.label}</Link>
+                <div className="purchase-actual-status">
+                  {["late", "overdue"].includes(actual.status) && <DelayBadge/>}
+                  <span>{actualLabels[actual.status]}</span>
+                </div>
+              </div>
+            </div>
+            <div className="purchase-schedule-date"><span className="purchase-schedule-date-label">Available since</span>{actual.started_at ? <ActualDateTime value={actual.started_at}/> : actual.status === "waiting" ? "Pending" : "Not recorded"}</div>
+            <dl className="purchase-actual-detail">
+              <div><dt>Planned finish</dt><dd>{actual.planned_finish ? <DateTime value={actual.planned_finish}/> : "Not planned"}</dd></div>
+              <div><dt>Actual finish</dt><dd>{actual.completed_at ? <ActualDateTime value={actual.completed_at}/> : "Not recorded"}</dd></div>
+            </dl>
+            <dl className="purchase-actual-detail">
+              <div><dt>{actual.status === "running" || actual.status === "overdue" ? "Elapsed" : "Time taken"}</dt><dd>{actual.elapsed_ms === null ? "—" : elapsedLabel(actual.elapsed_ms)}</dd></div>
+              <div><dt>Delay</dt><dd>{actual.delayed_ms === null ? "—" : elapsedLabel(actual.delayed_ms)}</dd></div>
+            </dl>
+          </li>;
+        })}
+      </ol>
+    </div>
+  </section>;
+}
+
+function ActualDateTime({value}: {value: string}) {
+  const local = new Date(Date.parse(value) + 19_800_000).toISOString().replace("Z", "+05:30");
+  return <DateTime value={local}/>;
+}
+
 export function PurchaseScheduleWorkspace({project}: {project: string}) {
   const url = `/api/purchase-fms/projects/${encodeURIComponent(project)}/schedule`;
   const [data, setData] = useState<ScheduleData | null>(null);
@@ -89,6 +154,7 @@ export function PurchaseScheduleWorkspace({project}: {project: string}) {
   const [reload, setReload] = useState(0);
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState("");
+  const [comparison, setComparison] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -99,6 +165,15 @@ export function PurchaseScheduleWorkspace({project}: {project: string}) {
     });
     return () => controller.abort();
   }, [url, reload]);
+
+  const showActual = comparison || data?.schedule === null;
+  useEffect(() => {
+    if (!showActual || editing) return;
+    const refresh = () => setReload(value => value + 1);
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 30_000);
+    window.addEventListener("focus", refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, [editing, showActual]);
 
   return <section className="purchase-schedule">
     <PurchaseSectionHeader title="Purchase schedule">
@@ -126,8 +201,14 @@ export function PurchaseScheduleWorkspace({project}: {project: string}) {
         <div><dt>Planned purchase finish</dt><dd>{data.schedule ? <DateTime value={data.schedule.planned_purchase_finish}/> : "Pending dates"}</dd></div>
         <div><dt>Planned project finish</dt><dd>{data.planned_completion_date ? dateLabel(data.planned_completion_date) : "Not recorded"}</dd></div>
       </dl>
-      {data.schedule ? <Plan schedule={data.schedule} project={project}/> : !editing &&
-        <p className="purchase-schedule-empty" role="status">The schedule needs a client Letter of Award date and a planned project finish date.{!data.can_edit && " Ask the project manager to record these dates."}</p>}
+      {data.schedule && <div className="purchase-stage-tabs" aria-label="Purchase schedule view">
+        <button type="button" aria-pressed={!showActual} onClick={() => setComparison(false)}>Planned schedule</button>
+        <button type="button" aria-pressed={showActual} onClick={() => setComparison(true)}>Actual timing and delay</button>
+      </div>}
+      {!data.schedule && !editing &&
+        <p className="purchase-schedule-empty" role="status">Enter the client Letter of Award date and planned project finish to calculate delays.{!data.can_edit && " Ask the project manager to record these dates."}</p>}
+      {showActual && <ActualTimeline actuals={data.actuals} project={project}/>}
+      {data.schedule && !showActual && <Plan schedule={data.schedule} project={project}/>}
     </>}
   </section>;
 }

@@ -199,6 +199,9 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             assert.equal(response.status, 200);
             return response.json();
         };
+        const actualTiming = async () => (await readPurchase('/purchase-fms/projects/' + project + '/schedule')).actuals;
+        const atStep = (actuals: {code:string;started_at:string|null;completed_at:string|null;delay_ms:number|null;elapsed_ms:number|null;status:string}[], code: string) =>
+            actuals.find(step => step.code === code)!;
         const projectProgress = async () => (await readPurchase('/purchase-fms/projects/' + project)).project;
         const quoteLines = lineIDs.map(line_id => ({ line_id, unit_price: groupTotal ? null : '10', discount_pct: '0', tax_pct: groupTotal ? '0' : '18',
             compliant: true, coverage_type: 'warranty', warranty_months: 12 }));
@@ -213,6 +216,10 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             const generated = await post(handlePurchasing, documentsPath, {action: 'generate', group_id: groupID, vendor_id: other.id, group_version: currentGroups.record.version, bo_version: bo.version, version: 0});
             remaining.push(generated.documents.find((candidate: {vendor_id: string}) => candidate.vendor_id === other.id));
         }
+        const earlyTiming = await actualTiming();
+        assert.ok(atStep(earlyTiming, 'PUR-01').completed_at);
+        assert.equal(atStep(earlyTiming, 'PUR-02').started_at, atStep(earlyTiming, 'PUR-01').completed_at);
+        assert.equal(atStep(earlyTiming, 'PUR-03').started_at, null);
         const blocked = await readPurchase('/projects/' + project + quotePath);
         assert.equal(blocked.dispatch_complete, false);
         assert.equal(blocked.documents.filter((entry: {data: {sent_date: string | null}})=>!entry.data.sent_date).length, 2);
@@ -1113,6 +1120,22 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         assert.ok((await projectProgress()).completed_steps.includes(19));
         assert.ok((await projectProgress()).completed_steps.includes(20));
         assert.ok(!(await projectProgress()).completed_steps.includes(18));
+        const priorMonth = indiaDate(new Date(Date.now() - 60 * 86_400_000));
+        const yesterday = indiaDate(new Date(Date.now() - 86_400_000));
+        const { version: scheduleVersion } = await readPurchase('/purchase-fms/projects/' + project + '/schedule');
+        const scheduleSaved = await handlePurchasing(new Request('http://fixture.invalid/api/v1/purchase-fms/projects/' + project + '/schedule', {
+            method: 'PATCH', headers: { Authorization: 'Bearer ' + buyer, 'Content-Type': 'application/json' },
+            body: JSON.stringify({expected_version:scheduleVersion,loa_date:priorMonth,planned_completion_date:yesterday,reason:'Synthetic lateness baseline'}),
+        }));
+        assert.equal(scheduleSaved.status, 200, await scheduleSaved.clone().text());
+        const clocks = await actualTiming();
+        for (const code of ['PUR-03','PUR-04','PUR-05','PUR-06','PUR-07','PUR-08','PUR-PO-CLIENT','PUR-09','PUR-10','PUR-11','PUR-12','PUR-13','PUR-14','PUR-CLEARANCE-MAIL','PUR-15','PUR-16','PUR-17','PUR-19','PUR-20']) {
+            assert.ok(atStep(clocks, code).completed_at, code);
+            assert.equal(atStep(clocks, code).status, 'late', code);
+        }
+        assert.equal(atStep(clocks, 'PUR-20').started_at, atStep(clocks, 'PUR-19').completed_at);
+        assert.ok(atStep(clocks, 'PUR-20').elapsed_ms! >= 0);
+        assert.ok(!clocks.some((step:{code:string})=>step.code==='PUR-18'));
 
     } finally {
         await sql.query('UPDATE auth.users SET is_active=false WHERE id=$1', [financeID]);

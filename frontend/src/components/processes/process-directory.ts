@@ -81,6 +81,13 @@ export const purchaseProcess: ProcessDefinition = {
   {"code": "PUR-20", "group": "INS2D \u00b7 Inspection to delivery", "number": 22, "sourceNumber": 20, "label": "Accounts Acceptance Confirmation", "available": true, "evidence": ["Accounts acknowledgement of material acceptance"], "team": "Accounts"},
  ]
 };
+export function purchasePrerequisites(number: number): number[] {
+ const order = purchaseProcess.steps.map(step => step.sourceNumber ?? step.number).filter(stage => stage > 0);
+ if (number === 0 || number === 2) return [1];
+ const position = order.indexOf(number);
+ return position < 0 ? [] : order.slice(0, position);
+}
+
 export function processForScreen(screen: string): ProcessDefinition | undefined {
  return screen === tenderProcess.screen ? tenderProcess : screen === projectProcess.screen ? projectProcess : screen === purchaseProcess.screen ? purchaseProcess : undefined;
 }

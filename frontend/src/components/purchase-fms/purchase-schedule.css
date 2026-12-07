@@ -90,3 +90,11 @@
   .purchase-schedule-summary > div:nth-child(3) { border-inline-start: 0; }
   .purchase-schedule-summary > div:nth-child(n + 3) { border-top: 1px solid var(--go-line); }
 }
+
+.purchase-actual-detail { display: grid; gap: 6px; margin: 0; }
+.purchase-actual-detail dt { font-size: 12px; color: var(--go-muted); }
+.purchase-actual-detail dd { margin: 0; }
+.purchase-actual-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; font-size: 12px; }
+@media (max-width: 960px) {
+  .purchase-actual-row > .purchase-schedule-date { grid-column: 1 / -1; }
+}
