@@ -100,7 +100,7 @@ export function PurchaseScheduleWorkspace({project}: {project: string}) {
     return () => controller.abort();
   }, [url, reload]);
 
-  return <section className="purchase-schedule space-y-4">
+  return <section className="purchase-schedule">
     <PurchaseSectionHeader title="Purchase schedule">
       {data?.can_edit && !editing && <button type="button" className="purchase-schedule-button" onClick={() => {
         setNotice("");

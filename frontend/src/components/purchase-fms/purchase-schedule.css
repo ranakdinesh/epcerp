@@ -1,3 +1,5 @@
+.purchase-schedule { display: grid; gap: 16px; min-width: 0; }
+
 .purchase-schedule-summary {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
