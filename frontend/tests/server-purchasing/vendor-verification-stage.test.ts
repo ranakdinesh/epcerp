@@ -828,12 +828,12 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         const siteRole = await createRole(managerName + '-site', [
             'projects.purchase_workflow.execute', 'projects.purchase_site_receipts.read', 'projects.purchase_site_receipts.write',
         ]);
-        const siteUser = async () => {
+        const siteUser = async (roleID = siteRole.id) => {
             const id = randomUUID(), username = 'site' + id.replaceAll('-', '').slice(0, 16);
             await sql.query(`INSERT INTO auth.users(id,username,email,password_hash,is_active,is_superuser)
                 SELECT $1,$2,$3,password_hash,true,false FROM auth.users WHERE id=$4`,
             [id, username, username + '@fixture.invalid', buyerID]);
-            await sql.query('INSERT INTO auth.user_roles(user_id,role_id) VALUES($1,$2)', [id, siteRole.id]);
+            await sql.query('INSERT INTO auth.user_roles(user_id,role_id) VALUES($1,$2)', [id, roleID]);
             return { id, token: (await login(username, password)).access_token };
         };
         const receiver = await siteUser(), unrelatedSiteUser = await siteUser();
@@ -917,6 +917,16 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         }
         assert.ok((await projectProgress()).completed_steps.includes(17));
         assert.equal((await projectProgress()).next_step, 'PUR-19');
+        const accountCodes = ['accounts.purchase_acceptance.view','accounts.purchase_acceptance.read','accounts.purchase_acceptance.write'];
+        const accountRole = await createRole(managerName + '-accounts', accountCodes);
+        const accountant = await siteUser(accountRole.id);
+        const otherAccountant = await siteUser(accountRole.id);
+        await sql.query(`INSERT INTO project_responsibility_profiles
+            (id,project_id,user_id,bundle_id,responsibility,responsibility_key,permission_codes,is_active,version)
+            VALUES ($1,$2,$3,$4,'QA Accounts','qa accounts',$5,true,1)`,
+        [randomUUID(),project,accountant.id,accountRole.id,JSON.stringify(accountCodes)]);
+        await sql.query(`INSERT INTO auth.user_profile (user_id,display_name,created_by_id,updated_by_id)
+            VALUES ($1,'QA Accounts Officer',$1,$1)`, [accountant.id]);
         const archivePath = '/purchase-fms/projects/' + project + '/grn-archive';
         assert.deepEqual(await readPurchase(archivePath), []);
         for (const [index, itemPackage] of packageIDs.entries()) {
@@ -1037,11 +1047,33 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             const next = await readPurchase(fullProjectPath + itemPath + '/accounts-acceptance');
             assert.equal(next.source.available, true, JSON.stringify(next.source.blockers));
             assert.equal(next.source.receipt_id, workspace.source.receipt_id);
-            const accepted = await purchase(itemPath + '/accounts-acceptance', {version:0,action:'record',
-                acceptance:{status:'pending',booked_amount:'0'}});
-            assert.equal(accepted.record.source_snapshot.receipt_id, workspace.source.receipt_id);
+            const accountPath = fullProjectPath + itemPath + '/accounts-acceptance';
+            const accounts = await get(handlePurchasing, accountPath, accountant.token);
+            assert.ok(accounts.actions.includes('record'));
+            const command = {version:accounts.record?.version??0,engineer_version:accounts.source.engineer_version,
+                ...(groupTotal ? {voucher_ref:'QA-VOUCHER'} : {})};
+            const completeAccount = (body: object, token = accountant.token) => post(handlePurchasing, accountPath+'/complete', body, token);
+            await assert.rejects(completeAccount(command,otherAccountant.token),{status:403});
+            await assert.rejects(completeAccount(command,receiver.token),{status:403});
+            await assert.rejects(completeAccount({...command,officer_name:'Forged',booked_amount:'999'}),{status:422});
+            await assert.rejects(post(handlePurchasing, accountPath, {version:0,action:'record',reason:'Legacy completion bypass',
+                acceptance:{status:'accepted',officer_name:'Forged',acceptance_date:date,booked_amount:'999'}}, accountant.token), /use Done/i);
+            const accepted = await completeAccount(command);
+            assert.equal(accepted.completed,true);
+            assert.equal(accepted.record.source_snapshot.receipt_id,workspace.source.receipt_id);
+            assert.equal(accepted.record.updated_by_id,accountant.id);
+            assert.equal(accepted.record.acceptance.officer_name,'QA Accounts Officer');
+            assert.equal(accepted.record.acceptance.acceptance_date,date);
+            assert.equal(indiaDate(new Date(accepted.record.updated_at)),date);
+            assert.equal(accepted.record.acceptance.voucher_ref,groupTotal ? 'QA-VOUCHER' : '');
+            await assert.rejects(completeAccount(command),{status:409});
+            const notices = await sql.query(`SELECT n.decision_action FROM communication_notices n JOIN business_events e ON e.id=n.source_event_id
+                WHERE e.source_module='finance_accounts_acceptance' AND e.entity_id=$1`,[accepted.record.id]);
+            assert.deepEqual(notices.rows.map(row=>row.decision_action),['approved']);
+
         }
         assert.ok((await projectProgress()).completed_steps.includes(19));
+        assert.ok((await projectProgress()).completed_steps.includes(20));
         assert.ok(!(await projectProgress()).completed_steps.includes(18));
 
     } finally {

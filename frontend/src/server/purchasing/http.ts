@@ -368,6 +368,8 @@ export async function handlePurchasing(request: Request) {
                     return binary(result.data, result.file.name, result.file.mime, true);
                 }
             }
+            if (sub === 'accounts-acceptance' && n === 6 && parts[5] === 'complete' && m === 'POST')
+                return json(await accountsAcceptance.complete(token, p, id, await body(request, ['version', 'engineer_version', 'voucher_ref'])));
             if (sub === 'engineer-confirmation') {
                 if (n === 6 && parts[5] === 'complete' && m === 'POST')
                     return json(await engineerConfirmations.complete(token, p, id, await body(request, ['version', 'receipt_version'])));
