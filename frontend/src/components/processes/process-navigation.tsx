@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ValidatedInput, ValidatedLabel } from "@/components/ui/validated-controls";
 import { ArrowLeftIcon, MapIcon, ClipboardDocumentListIcon, CheckCircleIcon } from "@heroicons/react/24/outline";
+import { DelayBadge } from "@/components/purchase-fms/dispatch-comparison";
 import { filterProcessSteps, processStepHref, processMapHref, type ProcessDefinition, type ProcessStep } from "./process-directory";
 
 // Rendered inside the shared application shell: no duplicate account/theme/sidebar.
@@ -11,14 +12,14 @@ export function ProcessNavigation({ process, selected, mapSelected, projectId, d
   process: ProcessDefinition; selected?: ProcessStep; mapSelected: boolean; projectId?: string; draftId?: string; workPackages?: boolean; close: () => void;
 }) {
   const [query, setQuery] = useState("");
-  const [completion,setCompletion]=useState<{project?:string;steps:number[];prebidSkipped?:boolean;repliesSkipped?:boolean}>({steps:[]});
+  const [completion,setCompletion]=useState<{project?:string;steps:number[];delayed?:number[];prebidSkipped?:boolean;repliesSkipped?:boolean}>({steps:[]});
   const completed=completion.project===(projectId??draftId)?completion.steps:[];
   useEffect(()=>{
     if(process.screen==="purchase-fms"&&projectId){
       let controller:AbortController;
-      const refresh=()=>{controller?.abort();controller=new AbortController();const active=controller;fetch(`/api/purchase-fms/projects/${encodeURIComponent(projectId)}`,{cache:"no-store",signal:active.signal}).then(async r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{if(!active.signal.aborted)setCompletion({project:projectId,steps:d.project.completed_steps??[]})}).catch(()=>{if(!active.signal.aborted)setCompletion({project:projectId,steps:[]})});};
-      refresh();window.addEventListener("purchase-progress-saved",refresh);window.addEventListener("focus",refresh);
-      return()=>{controller?.abort();window.removeEventListener("purchase-progress-saved",refresh);window.removeEventListener("focus",refresh)};
+      const refresh=()=>{controller?.abort();controller=new AbortController();const active=controller;fetch(`/api/purchase-fms/projects/${encodeURIComponent(projectId)}`,{cache:"no-store",signal:active.signal}).then(async r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{if(!active.signal.aborted)setCompletion({project:projectId,steps:d.project.completed_steps??[],delayed:d.project.delayed_steps})}).catch(()=>{if(!active.signal.aborted)setCompletion({project:projectId,steps:[]})});};
+      refresh();const timer=window.setInterval(()=>{if(document.visibilityState==="visible")refresh()},30000);window.addEventListener("purchase-progress-saved",refresh);window.addEventListener("focus",refresh);
+      return()=>{window.clearInterval(timer);controller?.abort();window.removeEventListener("purchase-progress-saved",refresh);window.removeEventListener("focus",refresh)};
     }
     if(process.screen==="tender-fms"&&draftId){
       let controller:AbortController;
@@ -45,8 +46,9 @@ export function ProcessNavigation({ process, selected, mapSelected, projectId, d
         ((step.code === "LG-03" && completion.prebidSkipped) ||
          (step.code === "LG-04" && completion.repliesSkipped));
       const done = !skipped && completed.includes(step.sourceNumber ?? step.number);
-      const content = <><span className="go-step-number" aria-hidden="true">{done ? <CheckCircleIcon className="text-green-600" aria-hidden="true" /> : step.number || "R"}</span><span className="go-step-label">{step.label}{skipped && <small>Skipped</small>}{!step.available && <small>Planned</small>}</span></>;
-      return href ? <Link key={step.code} href={href} title={`${step.number ? step.number + ". " : ""}${step.label}`} aria-label={`${step.number ? step.number + ". " : ""}${step.label}${skipped ? " · Skipped" : done ? " · Completed" : ""}`} aria-current={!mapSelected && !workPackages && selected?.code === step.code ? "page" : undefined} onClick={close}>{content}</Link>
+      const delayed = completion.project===projectId && completion.delayed?.includes(step.sourceNumber ?? step.number);
+      const content = <><span className="go-step-number" aria-hidden="true">{done ? <CheckCircleIcon className="text-green-600" aria-hidden="true" /> : step.number || "R"}</span><span className={`go-step-label ${delayed ? "text-red-800 dark:text-red-200" : ""}`}>{step.label}{delayed&&<span className="ml-2"><DelayBadge/></span>}{skipped && <small>Skipped</small>}{!step.available && <small>Planned</small>}</span></>;
+      return href ? <Link key={step.code} href={href} title={`${step.number ? step.number + ". " : ""}${step.label}`} aria-label={`${step.number ? step.number + ". " : ""}${step.label}${skipped ? " · Skipped" : done ? " · Completed" : ""}${delayed ? " · Delay" : ""}`} aria-current={!mapSelected && !workPackages && selected?.code === step.code ? "page" : undefined} onClick={close}>{content}</Link>
         : <div key={step.code} className="go-planned-step" aria-disabled="true" title={`${step.number}. ${step.label} · Planned`}>{content}</div>;
     })}</div>)}
     {!steps.length && <div className="go-no-steps" role="status">No matching steps.</div>}

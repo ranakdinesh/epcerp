@@ -1,6 +1,7 @@
 import { invalid, isoDate } from '../core/validation';
 import { quantity as decimal } from '../core/decimal';
 import { indiaDate } from '../../personal-tasks/validation';
+import { dispatchDelayed, dispatchStep, type DispatchComparison } from '../dispatch/schedule';
 import type { Source, BO, Stage, Summary, Line, Package } from './types';
 export const weights = [25, 25, 30, 10, 20, 25, 15, 50, 20, 10, 20, 240, 20, 10, 10, 10, 60, 0, 5, 5];
 export const titles = ['BO item list', 'Purchase indent', 'Receive vendor quotations', 'Price comparison', 'Vendor onboarding & LOI', 'Technical documents', 'Submit to project team', 'Client technical approval', 'Purchase order release', 'Vendor PO acceptance', 'Advance payment request', 'Material inspection', 'Inspection report / release', 'Supporting Documents for Dispatch Clearance', 'Client dispatch clearance', 'Material dispatch', 'Receipt at site', 'GRN / warranty', 'Project engineer confirmation', 'Accounts acceptance'];
@@ -35,7 +36,7 @@ catch {
 } for (const [id, n] of expected)
     if (actual.get(id) !== n)
         return []; return Array.from({ length: 18 }, (_, i) => i + 5).filter(stage => stage !== 18 && packages.every(p => done(p.evidence.find(f => f.number === stage)?.state ?? ''))); }
-export function buildBO(bo: BO, s: Source, today: string): Summary {
+export function buildBO(bo: BO, s: Source, today: string, comparisons?: Record<string, DispatchComparison>): Summary {
     const out: Summary = { bo_id: bo.id, name: bo.name, progress_percent: 0, signal: 'on_track', completion_date: '', issues: [], scope_covered: false, steps: [] }, demands = new Map<string, bigint | null>(), lineIDs = new Set<string>();
     let coverage = bo.lines.length > 0;
     for (const l of bo.lines) {
@@ -133,6 +134,13 @@ export function buildBO(bo: BO, s: Source, today: string): Summary {
                 stage.blockers.push(...s.blockers);
         }
         stage.signal = signal(stage.state, stage.due_date, today);
+        if (number === dispatchStep && comparisons) {
+            const delayed = bo.packages.map(pkg => comparisons[pkg.id]).filter(item => item && dispatchDelayed(item));
+            if (delayed.length) {
+                stage.signal = 'delayed';
+                stage.due_date = delayed.map(item => item.planned_date).sort()[0];
+            }
+        }
         if (stage.due_date && !done(stage.state) && stage.due_date < today)
             stage.days_overdue = Math.floor((date(today) - date(stage.due_date)) / 86400000);
         out.steps.push(stage);
@@ -150,13 +158,13 @@ export function buildBO(bo: BO, s: Source, today: string): Summary {
         out.issues.push('Project date range is invalid');
     if (!coverage)
         out.issues.push('Current purchase packages do not cover all BO lines and quantities');
-    out.signal = complete ? 'complete' : out.steps.some(s => s.signal === 'delayed') || !!s.project_end && s.project_end < today || !!out.completion_date && out.completion_date < today ? 'delayed' : out.steps.some(s => s.signal === 'blocked') ? 'blocked' : out.steps.some(s => s.signal === 'due_soon') ? 'due_soon' : out.issues.length ? 'attention' : out.steps.some(s => !done(s.state) && s.missing_dates) ? 'unplanned' : 'on_track';
+    out.signal = out.steps.some(s => s.signal === 'delayed') ? 'delayed' : complete ? 'complete' : !!s.project_end && s.project_end < today || !!out.completion_date && out.completion_date < today ? 'delayed' : out.steps.some(s => s.signal === 'blocked') ? 'blocked' : out.steps.some(s => s.signal === 'due_soon') ? 'due_soon' : out.issues.length ? 'attention' : out.steps.some(s => !done(s.state) && s.missing_dates) ? 'unplanned' : 'on_track';
     return out;
 }
-export function build(s: Source, at = new Date()) { const today = indiaDate(at); date(today); for (const d of [s.project_start, s.project_end])
+export function build(s: Source, at = new Date(), dispatchComparisons?: Record<string, DispatchComparison>) { const today = indiaDate(at); date(today); for (const d of [s.project_start, s.project_end])
     if (d)
         date(d); const ids = new Set<string>(), packages = s.bos.map(bo => { if (!bo.id || ids.has(bo.id))
-    invalid('bo', 'Use unique current BO identifiers'); ids.add(bo.id); return buildBO(bo, s, today); }), mean = packages.reduce((n, p) => n + p.progress_percent, 0) / packages.length * 100, floor = Math.floor(mean), rounded = mean - floor === .5 ? (floor % 2 ? floor + 1 : floor) : Math.round(mean); return { project_id: s.project_id, as_of: today, project_start: s.project_start, project_end: s.project_end, progress_percent: packages.length ? rounded / 100 : null, packages, source_blockers: [...s.blockers] }; }
+    invalid('bo', 'Use unique current BO identifiers'); ids.add(bo.id); return buildBO(bo, s, today, dispatchComparisons); }), mean = packages.reduce((n, p) => n + p.progress_percent, 0) / packages.length * 100, floor = Math.floor(mean), rounded = mean - floor === .5 ? (floor % 2 ? floor + 1 : floor) : Math.round(mean); return { project_id: s.project_id, as_of: today, project_start: s.project_start, project_end: s.project_end, progress_percent: packages.length ? rounded / 100 : null, packages, source_blockers: [...s.blockers] }; }
 export type RegisterState = {
     state: string;
     has_items: boolean;

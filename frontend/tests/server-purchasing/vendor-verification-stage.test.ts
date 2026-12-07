@@ -779,6 +779,16 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
                 [legacy.record.id, buyerID]).then(result => result.rowCount), 1);
             }
 
+            const late = groupTotal && index === 0;
+            const yesterday = indiaDate(new Date(Date.now() - 86_400_000));
+            const workflow = await readPurchase(fullProjectPath + itemPath);
+            const assignment = (number: number, planned_date: string) => ({
+                number, planned_date, team: 'QA', doer_id: buyerID, resolver_id: financeID,
+            });
+            await purchase(itemPath + '/assignments', { version: workflow.package.version, rows: [
+                ...(late ? [{ ...assignment(16, yesterday), planned_time: '14:30' }] : []),
+                assignment(17, yesterday),
+            ] });
             const dispatchAfter = await readPurchase(fullProjectPath + dispatchPath);
             assert.equal(dispatchAfter.source.available, true);
             assert.equal(dispatchAfter.source.clearance_date, date);
@@ -789,9 +799,19 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             assert.deepEqual(dispatchAfter.timeline, {
                 start_date: start, due_date: deadline, days_elapsed: 0, days_remaining: 7, days_late: 0, status: 'pending',
             });
+            const plannedDate = late ? yesterday : due;
+            assert.deepEqual(dispatchAfter.comparison, {
+                planned_date: plannedDate, planned_time: late ? '14:30' : '',
+                actual_date: '', actual_time: '', status: late ? 'overdue' : 'pending',
+            });
+            const pendingProgress = await projectProgress();
+            assert.ok(pendingProgress.delayed_steps.includes(17));
+            assert.equal(pendingProgress.delayed_steps.includes(16), groupTotal);
+            assert.deepEqual(pendingProgress.dispatch_comparisons[itemPackage], dispatchAfter.comparison);
             const command = { version: 0, clearance_version: dispatchAfter.source.clearance_version, action: 'record',
-                dispatch: { status: 'dispatched', dispatch_date: date, transporter_name: 'QA transport', lr_number: 'QA LR',
+                dispatch: { status: 'dispatched', dispatch_date: date, ...(late ? { dispatch_time: '00:00' } : {}), transporter_name: 'QA transport', lr_number: 'QA LR',
                     file_name: 'A typed reference cannot satisfy the LR Docket upload' } };
+            await assert.rejects(purchase(dispatchPath, { ...command, dispatch: { ...command.dispatch, dispatch_time: '25:00' } }), /actual dispatch time/i);
             await assert.rejects(purchase(dispatchPath, command), /upload the LR Docket/i);
             assert.equal((await readPurchase(fullProjectPath + dispatchPath)).record, null);
 
@@ -808,6 +828,14 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             assert.equal(recordedDispatch.record.dispatch.status, 'dispatched');
             assert.equal(recordedDispatch.timeline.status, 'done');
             assert.equal(recordedDispatch.timeline.due_date, deadline);
+            assert.deepEqual(recordedDispatch.comparison, {
+                planned_date: plannedDate, planned_time: late ? '14:30' : '',
+                actual_date: date, actual_time: late ? '00:00' : '', status: late ? 'late' : 'on_time',
+            });
+            const dispatchedProgress = await projectProgress();
+            assert.deepEqual(dispatchedProgress.dispatch_comparisons[itemPackage], recordedDispatch.comparison);
+            assert.equal(dispatchedProgress.dispatch_delayed, groupTotal);
+
             const evidencePath = dispatchPath + '/evidence/' + recordedDispatch.record.lr_docket.id;
             assert.deepEqual(await download(evidencePath), pdf);
 
@@ -915,7 +943,17 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             assert.equal(warranty.warranties[0].uploaded_by_id, receiver.id);
             assert.deepEqual(await download(itemPath + '/site-receipt/warranty/' + warranty.warranties[0].file.id), pdf);
         }
-        assert.ok((await projectProgress()).completed_steps.includes(17));
+        const receivedProgress = await projectProgress();
+        assert.ok(receivedProgress.completed_steps.includes(17));
+        assert.ok(!receivedProgress.delayed_steps.includes(17));
+        assert.equal(receivedProgress.dispatch_delayed, groupTotal);
+        const delayReport = await readPurchase(fullProjectPath + '/purchase-progress');
+        assert.equal(delayReport.dispatch_delayed, groupTotal);
+        const dispatchStage = delayReport.packages.find((bo: { bo_id: string }) => bo.bo_id === boID)
+            .steps.find((step: { number: number }) => step.number === 16);
+        assert.equal(dispatchStage.state, 'completed');
+        assert.equal(dispatchStage.signal, groupTotal ? 'delayed' : 'complete');
+        if (groupTotal) assert.equal(delayReport.packages.find((bo: { bo_id: string }) => bo.bo_id === boID).signal, 'delayed');
         assert.equal((await projectProgress()).next_step, 'PUR-19');
         const accountCodes = ['accounts.purchase_acceptance.view','accounts.purchase_acceptance.read','accounts.purchase_acceptance.write'];
         const accountRole = await createRole(managerName + '-accounts', accountCodes);

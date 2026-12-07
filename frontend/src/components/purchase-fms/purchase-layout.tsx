@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { projectStatus } from "../projects/project-status";
+import {DelayBadge} from "./dispatch-comparison";
 import type { PurchaseProject } from "./data";
 
 /** Project identity belongs to the process shell, not individual stages. */
@@ -11,7 +12,7 @@ export function PurchaseProjectHeader({project, status}: {project: PurchaseProje
     </div>
     <div className="purchase-progress-strip" role="status">
       <strong>Purchase progress: {project.progress_percent === null ? "Not recorded" : `${project.progress_percent}%`}</strong>
-      <span>{status}</span>
+      <span className="flex flex-wrap items-center gap-2">{project.dispatch_delayed&&<DelayBadge>Dispatch delayed</DelayBadge>}{status}</span>
     </div>
   </header>;
 }

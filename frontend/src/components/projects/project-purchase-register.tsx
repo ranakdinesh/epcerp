@@ -8,6 +8,7 @@ import { purchaseProjectHref, type Dashboard, type PurchaseProject } from "@/com
 import { actionButtonClass } from "@/components/ui/action-button";
 import { DataGrid, GridAction, GridStatus, type GridQuery } from "@/components/ui/data-grid";
 import { ProcurementOwnerEditor } from "./project-procurement-ownership";
+import { DelayBadge } from "@/components/purchase-fms/dispatch-comparison";
 import { projectStatus } from "./project-status";
 
 export function ProjectPurchaseRegister() {
@@ -44,7 +45,7 @@ export function ProjectPurchaseRegister() {
         { key: "name", label: "Project", value: p => p.name },
         { key: "owner", label: "Purchase assignee", sortable: false, value: p => p.purchase_manager_id ?? "Unassigned",
           render: p => p.purchase_manager_id ? <UserIdentity id={p.purchase_manager_id} name="Purchase assignee" /> : "Unassigned" },
-        { key: "state", label: "Status", value: projectStatus, render: p => <GridStatus value={projectStatus(p)} /> },
+        { key: "state", label: "Status", value: projectStatus, render: p => <div className="flex flex-wrap items-center gap-2"><GridStatus value={projectStatus(p)} />{p.dispatch_delayed&&<DelayBadge>Dispatch delayed</DelayBadge>}</div> },
       ]}
       actions={p => p.can_assign && <GridAction kind="edit" label={`Assign Purchase FMS for ${p.name}`} onClick={() => { setNotice(""); setSelected(p); }} />}
     />
