@@ -5,6 +5,7 @@ import { useEffect, useState, type SubmitEvent } from "react";
 import { ValidatedForm, ValidatedInput, ValidatedLabel, ValidatedTextarea } from "@/components/ui/validated-controls";
 import { displayServerErrors } from "@/components/ui/server-field-errors";
 import {purchaseProcess} from "@/components/processes/process-directory";
+import type {FinishMilestone, PurchaseTat} from "@/server/purchasing/schedule/tat";
 import type {ActualPurchaseStep} from "@/server/purchasing/schedule/actuals";
 import {DelayBadge} from "./dispatch-comparison";
 import type { PlannedPurchaseStep, PurchaseSchedule } from "@/server/purchasing/schedule/plan";
@@ -19,6 +20,7 @@ type ScheduleData = {
   can_edit: boolean;
   schedule: PurchaseSchedule | null;
   actuals: ActualPurchaseStep[];
+  tat: PurchaseTat;
 };
 
 const dateFormat = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
@@ -103,19 +105,36 @@ function elapsedLabel(ms: number) {
   }).filter(Boolean).join(" ") || "0 sec";
 }
 
-function ActualTimeline({actuals, project}: {actuals: ActualPurchaseStep[]; project: string}) {
+function ActualTimeline({actuals, project, schedule, overview = false}: {
+  actuals: ActualPurchaseStep[];
+  project: string;
+  schedule?: PurchaseSchedule | null;
+  overview?: boolean;
+}) {
+  const [delayedOnly, setDelayedOnly] = useState(false);
+  const stepPlans = new Map(schedule?.steps.map(step => [step.code, step]));
+  const delays = actuals.filter(step => step.status === "overdue" || step.status === "late").length;
   const byStep = new Map(actuals.map(timing => [timing.code, timing]));
   return <section className="purchase-schedule-steps" aria-labelledby="purchase-actual-heading">
-    <h3 id="purchase-actual-heading">Actual timing and delay</h3>
-    <p>Times are in IST. Time taken measures calendar time from availability to completion. Open steps show elapsed time so far.</p>
-    <div className="purchase-schedule-phase">
+    <div className="purchase-tat-list-heading">
+      <div>
+        <h3 id="purchase-actual-heading">{overview ? "Step performance" : "Actual timing and delay"}</h3>
+        <p>Times are in IST. Time taken measures calendar time from availability to completion.</p>
+      </div>
+      {overview && <ValidatedLabel className="purchase-tat-filter">
+        <ValidatedInput type="checkbox" checked={delayedOnly} onChange={event => setDelayedOnly(event.target.checked)}/>
+        Delayed steps only ({delays})
+      </ValidatedLabel>}
+    </div>
+    {delayedOnly && !delays ? <p className="purchase-schedule-empty" role="status">No steps show a delay against the plan.</p> : <div className="purchase-schedule-phase">
       <div className="purchase-schedule-row purchase-schedule-column-labels" aria-hidden="true">
-        <span>Step</span><span>Available since</span><span>Planned / actual finish</span><span>Time taken / delay</span>
+        <span>Step</span><span>{overview ? "Allocated time" : "Available since"}</span><span>Planned / actual finish</span><span>Time taken / delay</span>
       </div>
       <ol className="purchase-schedule-list" aria-label="Actual purchase steps">
         {purchaseProcess.steps.map(step => {
           const actual = byStep.get(step.code);
-          if (!actual) return null;
+          if (!actual || delayedOnly && actual.status !== "late" && actual.status !== "overdue") return null;
+          const plan = stepPlans.get(step.code);
           return <li key={step.code} className="purchase-schedule-row purchase-actual-row">
             <div className="purchase-schedule-task">
               <span aria-hidden="true">{step.number}</span>
@@ -126,7 +145,12 @@ function ActualTimeline({actuals, project}: {actuals: ActualPurchaseStep[]; proj
                 </div>
               </div>
             </div>
-            <div className="purchase-schedule-date"><span className="purchase-schedule-date-label">Available since</span>{actual.started_at ? <ActualDateTime value={actual.started_at}/> : actual.status === "waiting" ? "Pending" : "Not recorded"}</div>
+            {overview
+              ? <div className="purchase-schedule-date">
+                <span className="purchase-schedule-date-label">Allocated time</span>
+                {plan ? plan.allocated_days === null ? "Checkpoint" : daysLabel(plan.allocated_days) : "Not planned"}
+              </div>
+              : <div className="purchase-schedule-date"><span className="purchase-schedule-date-label">Available since</span>{actual.started_at ? <ActualDateTime value={actual.started_at}/> : actual.status === "waiting" ? "Pending" : "Not recorded"}</div>}
             <dl className="purchase-actual-detail">
               <div><dt>Planned finish</dt><dd>{actual.planned_finish ? <DateTime value={actual.planned_finish}/> : "Not planned"}</dd></div>
               <div><dt>Actual finish</dt><dd>{actual.completed_at ? <ActualDateTime value={actual.completed_at}/> : "Not recorded"}</dd></div>
@@ -138,13 +162,38 @@ function ActualTimeline({actuals, project}: {actuals: ActualPurchaseStep[]; proj
           </li>;
         })}
       </ol>
-    </div>
+    </div>}
   </section>;
 }
 
 function ActualDateTime({value}: {value: string}) {
   const local = new Date(Date.parse(value) + 19_800_000).toISOString().replace("Z", "+05:30");
   return <DateTime value={local}/>;
+}
+
+const milestoneLabels: Record<FinishMilestone["status"], string> = {
+  in_progress: "In progress", overdue: "Overdue", on_time: "On time",
+  late: "Completed late", completed: "Completed", unrecorded: "Completion date missing",
+};
+
+function MilestoneCard({milestone, purchase = false}: {milestone: FinishMilestone; purchase?: boolean}) {
+  const delayed = milestone.status === "late" || milestone.status === "overdue";
+  const finish = (value: string | null) => value
+    ? purchase ? <ActualDateTime value={value}/> : <time dateTime={value}>{dateLabel(value)}</time>
+    : null;
+  return <section className="purchase-tat-card" aria-label={purchase ? "Purchase completion" : "Project completion"}>
+    <div className="purchase-tat-card-heading">
+      <h3>{purchase ? "Purchase completion" : "Project completion"}</h3>
+      {delayed ? <DelayBadge>{milestoneLabels[milestone.status]}</DelayBadge> : <span>{milestoneLabels[milestone.status]}</span>}
+    </div>
+    <p>{purchase ? "Final Accounts Acceptance across required work packages" : "Actual end date recorded in the project record"}</p>
+    <dl>
+      <div><dt>Planned finish</dt><dd>{finish(milestone.planned_finish) ?? "Not planned"}</dd></div>
+      <div><dt>Actual finish</dt><dd>{finish(milestone.actual_finish) ?? "Not recorded"}</dd></div>
+      <div><dt>{milestone.status === "overdue" ? "Delay to date" : "Delay"}</dt><dd>{milestone.delay_ms === null
+        ? "—" : purchase ? elapsedLabel(milestone.delay_ms) : daysLabel(milestone.delay_ms / 86_400_000)}</dd></div>
+    </dl>
+  </section>;
 }
 
 export function PurchaseScheduleWorkspace({project}: {project: string}) {
@@ -154,7 +203,7 @@ export function PurchaseScheduleWorkspace({project}: {project: string}) {
   const [reload, setReload] = useState(0);
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState("");
-  const [comparison, setComparison] = useState(false);
+  const [mode, setMode] = useState<"tat" | "plan" | "actual">("tat");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -166,7 +215,7 @@ export function PurchaseScheduleWorkspace({project}: {project: string}) {
     return () => controller.abort();
   }, [url, reload]);
 
-  const showActual = comparison || data?.schedule === null;
+  const showActual = mode !== "plan" || data?.schedule === null;
   useEffect(() => {
     if (!showActual || editing) return;
     const refresh = () => setReload(value => value + 1);
@@ -195,19 +244,26 @@ export function PurchaseScheduleWorkspace({project}: {project: string}) {
       window.dispatchEvent(new CustomEvent("purchase-progress-saved", {detail: project}));
     }}/>}
     {data && <>
-      <dl className="purchase-schedule-summary">
+      <dl className={`purchase-schedule-summary ${mode === "tat" ? "purchase-tat-context" : ""}`}>
         <div><dt>Client LOA</dt><dd>{data.loa_date ? dateLabel(data.loa_date) : "Not recorded"}</dd></div>
         <div><dt>Committed duration</dt><dd>{data.schedule ? daysLabel(data.schedule.committed_days) : "Pending dates"}</dd></div>
-        <div><dt>Planned purchase finish</dt><dd>{data.schedule ? <DateTime value={data.schedule.planned_purchase_finish}/> : "Pending dates"}</dd></div>
-        <div><dt>Planned project finish</dt><dd>{data.planned_completion_date ? dateLabel(data.planned_completion_date) : "Not recorded"}</dd></div>
+        {mode !== "tat" && <>
+          <div><dt>Planned purchase finish</dt><dd>{data.schedule ? <DateTime value={data.schedule.planned_purchase_finish}/> : "Pending dates"}</dd></div>
+          <div><dt>Planned project finish</dt><dd>{data.planned_completion_date ? dateLabel(data.planned_completion_date) : "Not recorded"}</dd></div>
+        </>}
       </dl>
-      {data.schedule && <div className="purchase-stage-tabs" aria-label="Purchase schedule view">
-        <button type="button" aria-pressed={!showActual} onClick={() => setComparison(false)}>Planned schedule</button>
-        <button type="button" aria-pressed={showActual} onClick={() => setComparison(true)}>Actual timing and delay</button>
-      </div>}
+      <div className="purchase-stage-tabs purchase-tat-views" role="group" aria-label="Purchase schedule view">
+        <button type="button" aria-pressed={mode === "tat"} onClick={() => setMode("tat")}>TAT overview</button>
+        {data.schedule && <button type="button" aria-pressed={mode === "plan"} onClick={() => setMode("plan")}>Planned schedule</button>}
+        <button type="button" aria-pressed={mode === "actual"} onClick={() => setMode("actual")}>Actual timing and delay</button>
+      </div>
       {!data.schedule && !editing &&
         <p className="purchase-schedule-empty" role="status">Enter the client Letter of Award date and planned project finish to calculate delays.{!data.can_edit && " Ask the project manager to record these dates."}</p>}
-      {showActual && <ActualTimeline actuals={data.actuals} project={project}/>}
+      {mode === "tat" && <div className="purchase-tat-milestones">
+        <MilestoneCard milestone={data.tat.purchasing} purchase/>
+        <MilestoneCard milestone={data.tat.project}/>
+      </div>}
+      {showActual && <ActualTimeline key={mode} actuals={data.actuals} project={project} schedule={data.schedule} overview={mode === "tat"}/>}
       {data.schedule && !showActual && <Plan schedule={data.schedule} project={project}/>}
     </>}
   </section>;

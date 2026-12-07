@@ -199,7 +199,8 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             assert.equal(response.status, 200);
             return response.json();
         };
-        const actualTiming = async () => (await readPurchase('/purchase-fms/projects/' + project + '/schedule')).actuals;
+        const purchaseSchedule = () => readPurchase('/purchase-fms/projects/' + project + '/schedule');
+        const actualTiming = async () => (await purchaseSchedule()).actuals;
         const atStep = (actuals: {code:string;started_at:string|null;completed_at:string|null;delay_ms:number|null;elapsed_ms:number|null;status:string}[], code: string) =>
             actuals.find(step => step.code === code)!;
         const projectProgress = async () => (await readPurchase('/purchase-fms/projects/' + project)).project;
@@ -972,6 +973,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         [randomUUID(),project,accountant.id,accountRole.id,JSON.stringify(accountCodes)]);
         await sql.query(`INSERT INTO auth.user_profile (user_id,display_name,created_by_id,updated_by_id)
             VALUES ($1,'QA Accounts Officer',$1,$1)`, [accountant.id]);
+        const accountCompletions: string[] = [];
         const archivePath = '/purchase-fms/projects/' + project + '/grn-archive';
         assert.deepEqual(await readPurchase(archivePath), []);
         for (const [index, itemPackage] of packageIDs.entries()) {
@@ -1105,6 +1107,12 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
                 acceptance:{status:'accepted',officer_name:'Forged',acceptance_date:date,booked_amount:'999'}}, accountant.token), /use Done/i);
             const accepted = await completeAccount(command);
             assert.equal(accepted.completed,true);
+            accountCompletions.push(accepted.record.updated_at);
+            if (groupTotal && index === 0) {
+                const partialTat = (await purchaseSchedule()).tat;
+                assert.equal(partialTat.purchasing.actual_finish, null);
+                assert.equal(partialTat.project.actual_finish, null);
+            }
             assert.equal(accepted.record.source_snapshot.receipt_id,workspace.source.receipt_id);
             assert.equal(accepted.record.updated_by_id,accountant.id);
             assert.equal(accepted.record.acceptance.officer_name,'QA Accounts Officer');
@@ -1128,7 +1136,22 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             body: JSON.stringify({expected_version:scheduleVersion,loa_date:priorMonth,planned_completion_date:yesterday,reason:'Synthetic lateness baseline'}),
         }));
         assert.equal(scheduleSaved.status, 200, await scheduleSaved.clone().text());
-        const clocks = await actualTiming();
+        const finishedSchedule = await purchaseSchedule();
+        const clocks = finishedSchedule.actuals;
+        const acceptanceFinishedAt = accountCompletions.at(-1);
+        assert.equal(finishedSchedule.tat.purchasing.actual_finish, acceptanceFinishedAt);
+        assert.equal(finishedSchedule.tat.purchasing.planned_finish, finishedSchedule.schedule.planned_purchase_finish);
+        assert.equal(finishedSchedule.tat.purchasing.status, 'late');
+        assert.equal(finishedSchedule.tat.purchasing.delay_ms,
+            Date.parse(acceptanceFinishedAt!) - Date.parse(finishedSchedule.schedule.planned_purchase_finish));
+        assert.equal(finishedSchedule.tat.project.actual_finish, null);
+        assert.equal(finishedSchedule.tat.project.status, 'overdue');
+        await sql.query('UPDATE projects SET actual_start_date=$2, actual_end_date=$3 WHERE id=$1', [project, priorMonth, date]);
+        const projectFinished = (await purchaseSchedule()).tat;
+        assert.equal(projectFinished.purchasing.actual_finish, acceptanceFinishedAt);
+        assert.equal(projectFinished.project.actual_finish, date);
+        assert.equal(projectFinished.project.delay_ms, 86_400_000);
+        assert.equal(projectFinished.project.status, 'late');
         for (const code of ['PUR-03','PUR-04','PUR-05','PUR-06','PUR-07','PUR-08','PUR-PO-CLIENT','PUR-09','PUR-10','PUR-11','PUR-12','PUR-13','PUR-14','PUR-CLEARANCE-MAIL','PUR-15','PUR-16','PUR-17','PUR-19','PUR-20']) {
             assert.ok(atStep(clocks, code).completed_at, code);
             assert.equal(atStep(clocks, code).status, 'late', code);
