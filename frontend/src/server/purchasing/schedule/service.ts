@@ -52,6 +52,10 @@ export async function save(token: string, target: string, input: Record<string, 
         if (!canEdit(user, before)) throw forbidden();
         if (before.version !== expected) throw new ProjectError(409, 'Project dates changed. Reload the schedule before saving.');
         if (loaDate === before.loa_date && projectFinish === before.planned_completion_date) return result(user, before);
+        if (before.planned_start_date && projectFinish < before.planned_start_date)
+            invalid('planned_completion_date', 'Planned project finish must be on or after the existing planned start');
+        if (before.site_handover_date && projectFinish > before.site_handover_date)
+            invalid('planned_completion_date', 'Planned project finish must be on or before the recorded site handover');
         const candidate = validate({ ...before, loa_date: loaDate, planned_completion_date: projectFinish }, 'draft');
         const schedule = projectFinish !== before.planned_completion_date || before.schedule_start_basis === 'loa_date'
             ? await calculate(db, candidate) : before;
