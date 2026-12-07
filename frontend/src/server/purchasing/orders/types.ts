@@ -85,6 +85,9 @@ export type Source = Facts & {
 };
 export type Details = {
     confirmed_delivery_days?: string;
+    delivery_months?: string;
+    delivery_from_po_date?: true;
+    notify_accounts_on_release?: true;
     date: string;
     issuer_name: string;
     issuer_address: string;

@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createPDF, type Report } from '../documents/pdf';
 import { words } from '../documents/number-words';
+import { deliveryTerm } from '../../../lib/purchase-delivery';
+import { orderDelivery } from '../orders/delivery';
 import type { Details } from '../orders/types';
 import type { Order } from '../orders/types';
 
@@ -136,7 +138,10 @@ export async function renderGroupOrder(order: GroupOrderContent, saved?: Order) 
                 item.sku + ' · Technical approval ' + item.technical.reference + ' · ' + item.technical.approval_date);
             report.paragraph(cell(note && 'Client PO sign-off: ' + note.reference + ' · ' + note.date, ...approvals), false, 9);
         }
-        const delivery = order.deliveryDays > 0 ? order.deliveryDays + ' days from PO release' : 'To be confirmed in the PO draft';
+        const schedule = saved ? orderDelivery(saved) : null;
+        const delivery = saved?.details.delivery_from_po_date && schedule
+            ? deliveryTerm(schedule) + (schedule.expected_date ? ' · Expected delivery ' + schedule.expected_date.split('-').reverse().join('.') : '')
+            : order.deliveryDays > 0 ? order.deliveryDays + ' days from PO release' : 'To be confirmed in the PO draft';
         const terms = ['Delivery schedule: ' + delivery, labeled('Delivery terms', order.deliveryTerms),
             labeled('Payment terms', order.paymentTerms)].filter(Boolean);
         const numberedTerms = terms.map((term, index) => (index + 1) + '. ' + term).join('\n');

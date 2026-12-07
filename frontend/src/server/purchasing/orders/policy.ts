@@ -72,7 +72,12 @@ export function details(raw: Details, s: Source, today: string) { const d = { ..
     d[field] = text(field, d[field], n, required); if (d.issuer_email && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(d.issuer_email))
     invalid('issuer_email', 'Use a valid email address'); if (!isoDate(d.date) || d.date < s.loi_date || d.date < s.technical.approval_date || s.group_scope?.items.some(item => d.date < item.technical.approval_date) || d.date > today)
     invalid('date', 'PO date must be between LOI/client approval and today');
-    if (s.group_scope && s.delivery_days === 0) {
+    if (d.delivery_months !== undefined) {
+        if (!/^[1-9][0-9]{0,2}$/.test(d.delivery_months) || Number(d.delivery_months) > 120)
+            invalid('delivery_months', 'Enter between 1 and 120 whole calendar months');
+        if (d.confirmed_delivery_days !== undefined)
+            invalid('confirmed_delivery_days', 'Enter one agreed delivery term');
+    } else if (s.group_scope && s.delivery_days === 0) {
         const days = d.confirmed_delivery_days ?? '';
         if (!/^[1-9][0-9]{0,3}$/.test(days) || Number(days) > 3650)
             invalid('confirmed_delivery_days', 'Enter the agreed delivery lead time in days (1 to 3650).');
@@ -106,7 +111,7 @@ export function apply(base: Order | null, a: Actor, caps: Capabilities, raw: Com
         out.version++;
     const today = indiaDate(new Date(at));
     if (q.action === 'prepare') {
-        out.details = details(q.details!, s, today);
+        out.details = { ...details(q.details!, s, today), delivery_from_po_date: true };
         out.draft_revision++;
         out.client_approval = { status: 'not_submitted', draft_revision: out.draft_revision, submitted_by_id: '', recorded_by_id: '' };
         out.source_snapshot = structuredClone(s);
@@ -119,7 +124,7 @@ export function apply(base: Order | null, a: Actor, caps: Capabilities, raw: Com
         if (!sameOrderSource(out.source_snapshot, s))
             throw stale();
         details(out.details, s, today);
-        if (s.group_scope && s.delivery_days === 0 && Number(out.details.confirmed_delivery_days) !== out.source_snapshot.delivery_days)
+        if (s.group_scope && s.delivery_days === 0 && !out.details.delivery_months && Number(out.details.confirmed_delivery_days) !== out.source_snapshot.delivery_days)
             throw stale();
         if (q.action === 'submit_client') {
             if (out.draft_revision < 1)
