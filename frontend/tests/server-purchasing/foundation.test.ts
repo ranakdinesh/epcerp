@@ -379,10 +379,14 @@ test('purchasing foundation and BO preserve original Go records and guards',{ski
                         mbook_ref:'Synthetic M book',work_package_ref:'Synthetic site package',remarks:'Synthetic installed quantity verified'};
                     await rejected(engineerConfirmations.execute(manager.token,project,packageID,
                         {version:0,action:'record',reason:'Future confirmation',confirmation:{...detail,confirmation_date:'2027-11-30'}}),422);
+                    const pePath='/projects/'+project+'/purchase-workflow/'+packageID+'/engineer-confirmation';
+                    const awaiting = await engineerConfirmations.workspace(manager.token,project,packageID);
+                    await uploadRequest(manager.token,pePath+'/uploads','site-confirmation.pdf','application/pdf',pdf,
+                        JSON.stringify({version:0,receipt_version:awaiting.source.receipt_version,kind:'report'}));
                     await engineerConfirmations.execute(manager.token,project,packageID,
-                        {version:0,action:'record',reason:'Synthetic engineer confirmation',confirmation:detail});
+                        {version:1,action:'record',reason:'Synthetic engineer confirmation',confirmation:detail});
                     const saved = await transaction(db=>engineerConfirmations.confirmedFact(db,project,packageID));
-                    assert.equal(saved.version,1);
+                    assert.equal(saved.version,2);
                     assert.ok(saved.source_snapshot.receipt_id);
                     assert.equal(saved.source_snapshot.grn_id,undefined);
                 });

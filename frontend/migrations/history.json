@@ -49,5 +49,8 @@
   },
   "000135_purchase_receipt_to_engineer.up.sql": {
     "sha256": "c02667c20c13cda281904ee83baed02358740767e7c956d31511cca21b256640"
+  },
+  "000136_pe_confirmation_report.up.sql": {
+    "sha256": "7335a77eda4f978a5e8973d0618658f23fde8402ddc94f20dc317e179defcb69"
   }
 }

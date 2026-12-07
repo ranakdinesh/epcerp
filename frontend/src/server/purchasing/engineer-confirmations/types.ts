@@ -1,3 +1,4 @@
+import type { StageEvidence } from '../core/stage-evidence';
 import type { PackageRecord } from '../core/package-store';
 import type { DeliveredSource } from '../site-receipts/types';
 export type Source = DeliveredSource & {
@@ -25,6 +26,8 @@ export type Record = PackageRecord & {
     revision: number;
     source_snapshot: Source;
     confirmation: Confirmation;
+    report?: StageEvidence;
+    supporting_documents?: StageEvidence[];
 };
 export type Command = {
     version: number;

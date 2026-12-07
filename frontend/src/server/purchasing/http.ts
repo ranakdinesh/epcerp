@@ -368,6 +368,23 @@ export async function handlePurchasing(request: Request) {
                     return binary(result.data, result.file.name, result.file.mime, true);
                 }
             }
+            if (sub === 'engineer-confirmation') {
+                if (n === 6 && parts[5] === 'complete' && m === 'POST')
+                    return json(await engineerConfirmations.complete(token, p, id, await body(request, ['version', 'receipt_version'])));
+                if (n === 6 && parts[5] === 'uploads') {
+                    if (m === 'GET') return json(await engineerConfirmations.workspace(token, p, id));
+                    if (m === 'POST') {
+                        const file = await multipart(request, true);
+                        let command: unknown;
+                        try { command = JSON.parse(file.reason); } catch { invalid('body', 'Include the upload type and receipt version'); }
+                        return json(await engineerConfirmations.upload(token, p, id, command, file));
+                    }
+                }
+                if (n === 7 && parts[5] === 'files' && m === 'GET') {
+                    const result = await engineerConfirmations.download(token, p, id, parts[6]);
+                    return binary(result.data, result.file.name, result.file.mime, true);
+                }
+            }
             if (sub === 'site-receipt') {
                 if (n === 6 && parts[5] === 'deliveries') {
                     if (m === 'GET') return json(await delivery.workspace(token, p, id));

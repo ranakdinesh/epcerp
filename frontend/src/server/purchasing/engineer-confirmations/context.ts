@@ -9,7 +9,11 @@ import { blankDeliveredSource } from '../site-receipts/context';
 import { invalid } from '../core/validation';
 import type { Source } from './types';
 export const actor = (db: DB, token: string) => requireAnyPermission(db, token, ['projects.purchase_engineer_confirmations.read'], 'business');
-export const access = (db: DB, a: Actor, p: string, id: string) => stageAccess(db, a, p, id, 'projects.purchase_engineer_confirmations', 19);
+export async function access(db: DB, a: Actor, p: string, id: string) {
+    const caps = await stageAccess(db, a, p, id, 'projects.purchase_engineer_confirmations', 19);
+    const assignment = (await db.query("SELECT steps->18->>'doer_id' AS doer FROM purchase_work_packages WHERE project_id=$1 AND id=$2 AND is_active", [p, id])).rows[0];
+    return { ...caps, assigned: assignment?.doer === a.id };
+}
 export const blankSource = (p: string, id: string): Source => blankDeliveredSource(p, id);
 export async function source(db: DB, p: string, id: string): Promise<Source> { const { record, current } = await inspect(db, p, id), out: Source = { ...blankSource(p, id), available: current.project_available && current.eligible, blockers: [...current.blockers] }; for (const step of record.steps)
     if (step.number === 19 && step.state === 'blocked')
