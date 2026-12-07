@@ -1,3 +1,4 @@
+import type { DeliverySchedule } from "@/lib/purchase-delivery";
 export type AdvanceState="draft"|"requested"|"approved"|"rejected"|"not_applicable"|"disbursed";
 export type AdvanceAction="prepare"|"submit"|"revise"|"approve"|"reject"|"disburse";
 export type AdvanceSource={project_id:string;package_id:string;order_id:string;order_version:number;number:string;date:string;supplier_id:string;supplier_name:string;currency:string;total:string;payment_terms:string;acceptance_id:string;acceptance_version:number;supplier_verification:string;calculation_basis:string;available:boolean;blockers:string[]};
@@ -5,7 +6,7 @@ export type AdvanceDetails={kind:"payment"|"not_applicable";request_no:string;re
 export type AdvancePayment={voucher_ref:string;disbursed_date:string;notes:string};
 export type AdvanceRecord={payment_evidence?:{name:string};id:string;project_id:string;package_id:string;version:number;state:AdvanceState;source_snapshot:AdvanceSource;details:AdvanceDetails;amount:string;submitted_by_id:string;submitted_at:string|null;submitted_version:number;decision_id:string;reviewed_by_id:string;reviewed_at:string|null;payment:AdvancePayment|null;created_at:string;updated_at:string;created_by_id:string;updated_by_id:string};
 export type AdvanceEvent={id:string;action:AdvanceAction;reason:string;before:AdvanceRecord|null;after:AdvanceRecord;at:string;actor_id:string};
-export type AdvanceData={record:AdvanceRecord|null;source:AdvanceSource;actions:AdvanceAction[];history:AdvanceEvent[];task_only:boolean};
+export type AdvanceData={delivery_schedule?:DeliverySchedule|null;record:AdvanceRecord|null;source:AdvanceSource;actions:AdvanceAction[];history:AdvanceEvent[];task_only:boolean};
 export type AdvanceQueueRow={id:string;project_id:string;package_id:string;project_name:string;project_number:string;po_number:string;request_no:string;state:AdvanceState;amount:string;currency:string;updated_at:string};
 export const advanceLabels:Record<AdvanceState,string>={draft:"Draft",requested:"Awaiting Finance",approved:"Finance approved · payment pending",rejected:"Finance rejected",not_applicable:"No advance · Finance confirmed",disbursed:"Payment recorded"};
 export const actionLabels:Record<AdvanceAction,string>={prepare:"Save changes",submit:"Submit request",revise:"Start revision",approve:"Approve request",reject:"Reject request",disburse:"Record payment"};

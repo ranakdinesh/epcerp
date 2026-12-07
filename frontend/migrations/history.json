@@ -58,5 +58,8 @@
   },
   "000138_purchase_clearance_mail_completed_at.up.sql": {
     "sha256": "0352d0ce1d65ad36ce4c80dd06bb7ef6a5aeb7f6c209cea171f069b9e79f75ec"
+  },
+  "000139_purchase_order_advance_notice.up.sql": {
+    "sha256": "34c3f165beec46619356281359de1a6d7db111ec2d0314a01d7f615c7f41b988"
   }
 }

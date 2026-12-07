@@ -95,3 +95,10 @@ export async function purchaseAdvanceNotice(db: DB, event: string, recipient: st
         throw new AppError(409, 'Advance notice requires its saved submission or disbursement');
     await deliver(db, e, recipient, 'purchase_advance', null, [...title].slice(0, 300).join(''), link);
 }
+
+export async function purchaseOrderAdvanceNotice(db: DB, event: string, recipient: string, title: string, link: string) {
+    const e = await source(db, event);
+    if (e.source_module !== 'purchase_orders' || e.entity_type !== 'purchase_order' || e.action !== 'release')
+        throw new AppError(409, 'Accounts release notice requires its issued PO');
+    await deliver(db, e, recipient, 'purchase_advance', null, [...title].slice(0, 300).join(''), link);
+}

@@ -10,6 +10,7 @@ import { project } from '../core/access';
 import { now } from '../core/time';
 import { indiaDate } from '../../personal-tasks/validation';
 import { object, string, version, invalid } from '../core/validation';
+import { releasedOrderDelivery } from '../orders/delivery';
 import { id } from '../sourcing/values';
 import { can, accessGuard, missing, stale, apply, financeReady, validate, forbidden } from './policy';
 import type { Command, Details, Payment } from './types';
@@ -35,7 +36,8 @@ export async function workspaceBound(db: DB, a: Actor, p: string, id: string) { 
         can(record, a, caps, action, source);
         actions.push(action);
     }
-    catch { } return { record, source, actions, history: record && caps.scoped ? await repo.history(db, record.id) : [], task_only: !caps.scoped }; }
+    catch { } const delivery_schedule = await releasedOrderDelivery(db, p, source.order_id, source.order_version);
+    return { record, source, delivery_schedule, actions, history: record && caps.scoped ? await repo.history(db, record.id) : [], task_only: !caps.scoped }; }
 export async function workspace(token: string, p: string, record: string) { return transaction(async (db) => { const a = await context.actor(db, token); id(p); id(record); return workspaceBound(db, a, p, record); }); }
 export async function execute(token: string, p: string, record: string, raw: Record<string, unknown>, evidence?: StageUpload) { return transaction(async (db) => { const a = await context.actor(db, token); id(p); id(record); const q = input(raw), caps = await context.access(db, a, p, record); accessGuard(a, caps, q.action); const before = await repo.get(db, p, record); if (q.version !== (before?.version ?? 0))
     throw stale(); const source = await context.source(db, p, record); if (source.project_id !== p || source.package_id !== record)

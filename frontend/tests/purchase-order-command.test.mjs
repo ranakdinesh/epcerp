@@ -20,3 +20,9 @@ test('client response keeps external evidence separate from internal Finance app
  const q=purchaseOrderCommand('client_decision',5,form({reason:'Actual client response',status:'approved',reference:'CLIENT-PO-1',date:'2026-10-19',signatory:'Client representative',designation:'Engineer',file_id:'owned-signed-file',actor_id:'forged',source_snapshot:'forged'}));
  assert.deepEqual(q,{action:'client_decision',version:5,reason:'Actual client response',client_decision:{status:'approved',reference:'CLIENT-PO-1',date:'2026-10-19',signatory:'Client representative',designation:'Engineer',file_id:'owned-signed-file'}});
 });
+test('the draft carries agreed calendar months and the release notice flag',()=>{
+ const q=purchaseOrderCommand('prepare',0,form({date:'2026-12-01',delivery_months:'2',notify_accounts_on_release:'on',delivery_from_po_date:'forged'}));
+ assert.equal(q.details.delivery_months,'2');
+ assert.equal(q.details.notify_accounts_on_release,true);
+ assert.equal(q.details.delivery_from_po_date,undefined);
+});

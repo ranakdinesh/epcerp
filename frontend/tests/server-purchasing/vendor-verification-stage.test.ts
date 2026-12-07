@@ -1,3 +1,4 @@
+import { purchaseDelivery } from '../../src/lib/purchase-delivery';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fork } from 'node:child_process';
@@ -373,12 +374,21 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
 
         if (groupTotal)
             await assert.rejects(purchase(orderPath, { version: 0, action: 'prepare', details: orderDetails }), /lead time/i);
+        if (groupTotal) {
+            await assert.rejects(purchase(orderPath, { version: 0, action: 'prepare', details: {
+                ...orderDetails, delivery_months: '121',
+            } }), /whole calendar months/);
+            await assert.rejects(purchase(orderPath, { version: 0, action: 'prepare', details: {
+                ...orderDetails, delivery_months: '2', confirmed_delivery_days: '21',
+            } }), /one agreed delivery term/);
+        }
         let po = await purchase(orderPath, { version: 0, action: 'prepare', details: {
-            ...orderDetails, ...(groupTotal ? { confirmed_delivery_days: '21' } : {}),
+            ...orderDetails, ...(groupTotal ? { delivery_months: '2', notify_accounts_on_release: true } : {}),
         } });
         if (groupTotal) {
             assert.equal(po.order.source_snapshot.total, '500.00');
-            assert.equal(po.order.source_snapshot.delivery_days, 21);
+            assert.equal(po.order.source_snapshot.delivery_days, 0);
+            assert.equal(po.order.details.delivery_months, '2');
             assert.equal(po.order.source_snapshot.unit_price, '');
             assert.equal(po.order.source_snapshot.group_scope.items.length, 2);
             assert.equal(po.actions.includes('release'), false);
@@ -417,6 +427,28 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         assert.deepEqual(po.order.client_approval, clientApproval);
         assert.equal(po.order.supplier_verification_at_release, verified.fingerprint);
 
+        const expectedDelivery = purchaseDelivery(date, draftSource.delivery_days, groupTotal ? '2' : undefined, true);
+        assert.ok(expectedDelivery?.expected_date);
+        const releaseNotices = await sql.query(`SELECT n.id, n.title, n.link, n.recipient_id, e.notice_id AS email
+            FROM communication_notices n LEFT JOIN purchase_advance_emails e ON n.id=e.notice_id
+            WHERE n.project_id=$1 AND n.decision_id=$2 AND n.decision_action='release'`, [project, po.order.id]);
+        if (groupTotal) {
+            const releaseNotice = releaseNotices.rows.find(row => row.recipient_id === financeID);
+            assert.ok(releaseNotice);
+            assert.equal(releaseNotice.link, `/dashboard?screen=purchase-advances&project=${project}&package=${packageID}`);
+            assert.match(releaseNotice.title, /PO released with agreed advance/);
+            assert.equal(releaseNotice.email, null);
+            assert.ok(releaseNotices.rows.every(row => row.recipient_id !== buyerID && row.email === null));
+            await assert.rejects(purchase(orderPath, release), { status: 409 });
+            const inbox = await get(handleInbox, '/inbox?status=unread', finance);
+            assert.ok(inbox.items.some((row: { id: string }) => row.id === releaseNotice.id));
+            const beforeAcceptance = await get(handlePurchasing, '/projects/' + project + packagePath + '/advances', finance);
+            assert.deepEqual(beforeAcceptance.delivery_schedule, expectedDelivery);
+            assert.match(beforeAcceptance.source.blockers.join(' '), /acceptance/);
+        } else {
+            assert.equal(releaseNotices.rowCount, 0);
+        }
+
         const acceptancePath = packagePath + '/acceptance';
         let acceptanceVersion = 0;
         if (groupTotal) {
@@ -437,9 +469,10 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         }
         const response = { status: 'accepted', accepted_date: date, signatory_name: 'QA vendor', document_reference: 'QA acknowledgement', remarks: '' };
         await assert.rejects(purchase(acceptancePath, { version: acceptanceVersion, action: 'record', response }), /dispatch date/);
-        await purchase(acceptancePath, { version: acceptanceVersion, action: 'record', response: {
+        const accepted = await purchase(acceptancePath, { version: acceptanceVersion, action: 'record', response: {
             ...response, dispatched_date: date, dispatch_reference: 'QA dispatch',
         } });
+        assert.deepEqual(accepted.delivery_schedule, expectedDelivery);
         const inspectionPath = packagePath + '/inspection';
         const inspection = { status: 'not_scheduled', request_date: date, request_reference: 'QA inspection request', witness_points: [] };
         await assert.rejects(purchase(inspectionPath, { version: 0, action: 'record', inspection }), /source|advance/i);
@@ -449,10 +482,11 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
             kind: 'payment', request_no: 'QA advance', request_date: date, advance_pct: '20',
             proforma_invoice_ref: 'QA invoice', proforma_invoice_date: date, bank_account_ref: 'QA supplier account', notes: '',
         } });
+        assert.deepEqual(advance.delivery_schedule, expectedDelivery);
         advance = await purchase(advancePath, { version: advance.record.version, action: 'submit' });
         assert.equal(advance.record.state, 'requested');
         const notice = await sql.query(`SELECT id, version, source_event_id FROM communication_notices
-            WHERE project_id=$1 AND recipient_id=$2 AND notice_kind='purchase_advance'`, [project, financeID]);
+            WHERE project_id=$1 AND recipient_id=$2 AND notice_kind='purchase_advance' AND decision_action='submit'`, [project, financeID]);
         assert.equal(notice.rowCount, 1);
         const readInbox = (path: string, token = finance, version?: number) => handleInbox(new Request('http://fixture.invalid/api/v1/inbox' + path, {
             headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -548,6 +582,7 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#ffffff' } }).png().toBuffer();
         advance = await stageEvidence(advancePath, disbursement, png, 'payment.png', 'image/png', finance);
         assert.equal(advance.record.state, 'disbursed');
+        assert.deepEqual(advance.delivery_schedule, expectedDelivery);
         assert.equal(advance.record.payment_evidence.name, 'payment.png');
         const paidNotice = await sql.query(`SELECT n.id, n.recipient_id, n.link, e.state
             FROM communication_notices n JOIN purchase_advance_emails e ON e.notice_id=n.id
