@@ -998,6 +998,12 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
         assert.equal(dispatchStage.signal, groupTotal ? 'delayed' : 'complete');
         if (groupTotal) assert.equal(delayReport.packages.find((bo: { bo_id: string }) => bo.bo_id === boID).signal, 'delayed');
         assert.equal((await projectProgress()).next_step, 'PUR-19');
+        for (const itemPackage of packageIDs) {
+            const stages = receivedProgress.stage_records[itemPackage];
+            assert.deepEqual([stages[15].state, stages[15].date], ['completed', date]);
+            assert.equal(stages[19].state, 'not_started');
+            assert.equal(stages[20].state, 'not_started');
+        }
         const accountCodes = ['accounts.purchase_acceptance.view','accounts.purchase_acceptance.read','accounts.purchase_acceptance.write'];
         const accountRole = await createRole(managerName + '-accounts', accountCodes);
         const accountant = await siteUser(accountRole.id);
@@ -1161,6 +1167,13 @@ for (const { groupTotal, name } of workflows) test(name, { skip: !process.env.EP
 
         }
         assert.ok((await projectProgress()).completed_steps.includes(19));
+        for (const itemPackage of packageIDs) {
+            const stages = (await projectProgress()).stage_records[itemPackage];
+            assert.equal(stages[19].state, 'completed');
+            assert.equal(stages[19].date, date);
+            assert.ok(stages[19].name);
+            assert.deepEqual(stages[20], { state: 'completed', date, name: 'QA Accounts Officer' });
+        }
         assert.ok((await projectProgress()).completed_steps.includes(20));
         assert.ok(!(await projectProgress()).completed_steps.includes(18));
         const priorMonth = indiaDate(new Date(Date.now() - 60 * 86_400_000));

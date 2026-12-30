@@ -4,7 +4,9 @@ export type Evidence = {
     details: string;
     recorded_at?: string;
     actual_dispatch?: { date: string; time?: string };
+    completion?: { date: string; name: string };
 };
+export type StageRecord = { state: string; date: string; name: string };
 export type Coordination = {
     number: number;
     state: string;
