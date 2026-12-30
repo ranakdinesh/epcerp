@@ -13,6 +13,8 @@ import {AccountsWorkspace} from "./accounts-workspace";
 import {EngineerWorkspace} from "./engineer-workspace";
 import {ReceiptWorkspace} from "./receipt-workspace";
 import type {DispatchComparison} from "@/server/purchasing/dispatch/schedule";
+import type {StageRecord} from "@/server/purchasing/progress/types";
+import {stageStatus,type ListedStage} from "./stage-list-model";
 import {dispatchDateTime, DispatchStatus} from "./dispatch-comparison";
 import {DispatchWorkspace} from "./dispatch-workspace";
 import {ClearanceMailWorkspace} from "./clearance-mail-workspace";
@@ -38,7 +40,8 @@ const primary=`${button} border-transparent bg-blue-700 text-white`;
 const input="mt-2 block min-h-11 w-full rounded-lg border border-slate-300 bg-white p-3";
 async function read<T>(url:string,signal:AbortSignal):Promise<T>{const response=await fetch(url,{cache:"no-store",signal});const body=await response.json();if(!response.ok)throw Error(typeof body.detail==="string"?body.detail:"Unable to load purchase work");return body;}
 function visibleStep(number:number){return purchaseProcess.steps.find(step=>step.sourceNumber===number)?.number??number}
-export function PurchasePackages({project,sourcing=false,technicalStage,orders=false,clientPO=false,acceptance=false,advances=false,inspection=false,inspectionReport=false,quality=false,clearanceMail=false,clientClearance=false,dispatch=false,comparisons,receipt=false,engineer=false,accounts=false}:{project:string;sourcing?:boolean;technicalStage?:number;orders?:boolean;clientPO?:boolean;acceptance?:boolean;advances?:boolean;inspection?:boolean;inspectionReport?:boolean;quality?:boolean;clearanceMail?:boolean;clientClearance?:boolean;dispatch?:boolean;comparisons?:Record<string,DispatchComparison>;receipt?:boolean;engineer?:boolean;accounts?:boolean}){
+export function PurchasePackages({project,sourcing=false,technicalStage,orders=false,clientPO=false,acceptance=false,advances=false,inspection=false,inspectionReport=false,quality=false,clearanceMail=false,clientClearance=false,dispatch=false,comparisons,receipt=false,engineer=false,accounts=false,stageRecords}:{project:string;sourcing?:boolean;technicalStage?:number;orders?:boolean;clientPO?:boolean;acceptance?:boolean;advances?:boolean;inspection?:boolean;inspectionReport?:boolean;quality?:boolean;clearanceMail?:boolean;clientClearance?:boolean;dispatch?:boolean;comparisons?:Record<string,DispatchComparison>;receipt?:boolean;engineer?:boolean;accounts?:boolean;stageRecords?:Record<string,Record<number,StageRecord>>}){
+ const listedStage:ListedStage|null=accounts?20:engineer?19:clientClearance?15:null;
  const [query,setQuery]=useState({page:1,size:20,search:"",sort:"code",direction:"asc"}),[data,setData]=useState<Listing|null>(null),[error,setError]=useState(""),[loaded,setLoaded]=useState(""),[revision,setRevision]=useState(0),[selected,setSelected]=useState<string|null>(null),[creating,setCreating]=useState(false);
  const key=JSON.stringify(query)+revision;
  const update=useCallback((q:GridQuery)=>setQuery(old=>old.page===q.page&&old.size===q.size&&old.search===q.search&&old.sort===q.sort&&old.direction===q.direction?old:{page:q.page,size:q.size,search:q.search,sort:q.sort,direction:q.direction}),[]);
@@ -50,11 +53,20 @@ export function PurchasePackages({project,sourcing=false,technicalStage,orders=f
    {key:"planned-dispatch",label:"Planned dispatch",sortable:false,value:(r:Summary)=>comparisons?.[r.id]?.planned_date ? dispatchDateTime(comparisons[r.id].planned_date,comparisons[r.id].planned_time) : "Not planned"},
    {key:"actual-dispatch",label:"Actual dispatch",sortable:false,value:(r:Summary)=>dispatchDateTime(comparisons?.[r.id]?.actual_date,comparisons?.[r.id]?.actual_time)},
    {key:"dispatch-status",label:"Schedule status",sortable:false,value:(r:Summary)=>comparisons?.[r.id]?.status??"unplanned",render:(r:Summary)=><DispatchStatus comparison={comparisons?.[r.id]}/>}
- ] : receipt?[]:[{key:"status",label:"Status",sortable:false,value:(r:Summary)=>(clientPO?r.client_po_state:orders?r.order_state:technicalStage?r.technical_state:r.loi_state).replaceAll("_"," ")}])]} actions={r=><GridAction kind="view" label={`View ${sourcing?"sourcing":"work package"} ${r.code}`} onClick={()=>setSelected(r.id)}/>}/>
+ ] : listedStage?stageColumns(listedStage,stageRecords):receipt?[]:[{key:"status",label:"Status",sortable:false,value:(r:Summary)=>(clientPO?r.client_po_state:orders?r.order_state:technicalStage?r.technical_state:r.loi_state).replaceAll("_"," ")}])]} actions={r=><GridAction kind="view" label={`View ${sourcing?"sourcing":"work package"} ${r.code}`} onClick={()=>setSelected(r.id)}/>}/>
  {data?.total===0&&(technicalStage||orders||clientPO)&&<p className="text-sm">No awarded item packages yet. <Link className="text-blue-700 underline" href={`/dashboard?screen=purchase-fms&project=${project}&step=PUR-05`}>Continue from approved vendor awards</Link></p>}
  {creating&&data&&<RecordDrawer title="Add work package" onClose={()=>setCreating(false)}><CreatePackage url={url} candidates={data.candidates} saved={id=>{setCreating(false);setSelected(id);setRevision(v=>v+1);}}/></RecordDrawer>}
  {selected&&<RecordDrawer title={accounts?"Accounts acceptance":engineer?"Engineer site confirmation":receipt?"Site material receipt":dispatch?"Material dispatch":clearanceMail?"Dispatch clearance email":clientClearance?"Client dispatch clearance":quality?"Supporting Documents for Dispatch Clearance":inspectionReport?"IR / IRN":inspection?"Material inspection":advances?"Advance payment request":acceptance?"Vendor PO acceptance":clientPO?"Draft PO & client stamp/sign":orders?"PO release":sourcing?"Vendor award & LOI":"Purchase work package"} wide extraWide onClose={()=>{setSelected(null);setRevision(v=>v+1);}}>{accounts?<AccountsWorkspace project={project} packageId={selected}/>:engineer?<EngineerWorkspace project={project} packageId={selected}/>:receipt?<ReceiptWorkspace project={project} packageId={selected}/>:dispatch?<DispatchWorkspace project={project} packageId={selected}/>:clearanceMail?<ClearanceMailWorkspace project={project} packageId={selected}/>:clientClearance?<ClientClearanceWorkspace project={project} packageId={selected}/>:quality?<QualityWorkspace project={project} packageId={selected}/>:inspectionReport?<InspectionReportWorkspace project={project} packageId={selected}/>:inspection?<InspectionWorkspace project={project} packageId={selected}/>:advances?<AdvanceWorkspace project={project} packageId={selected}/>:acceptance?<AcceptanceWorkspace project={project} packageId={selected}/>:(orders||clientPO)?<PurchaseOrderWorkspace project={project} packageId={selected} mode={clientPO?"client":"release"}/>:technicalStage?<TechnicalWorkspace project={project} packageId={selected} stage={technicalStage}/>:sourcing?<SourcingWorkspace project={project} packageId={selected}/>:<PurchasePackageDetail project={project} id={selected}/>}</RecordDrawer>}
  </section>;
+}
+function stageColumns(stage:ListedStage,records?:Record<string,Record<number,StageRecord>>){
+ const record=(r:Summary)=>records?.[r.id]?.[stage];
+ const person=(label:string)=>({key:"stage-person",label,sortable:false,value:(r:Summary)=>record(r)?.name||"Not recorded"});
+ const date=(label:string)=>({key:"stage-date",label,sortable:false,value:(r:Summary)=>dispatchDateTime(record(r)?.date)});
+ return [
+  ...(stage===15?[date("Client clearance date")]:stage===19?[person("Confirmed by"),date("Confirmation date")]:[person("Accepted by"),date("Acceptance date")]),
+  {key:"status",label:"Status",sortable:false,value:(r:Summary)=>stageStatus(stage,record(r))},
+ ];
 }
 function CreatePackage({url,candidates,saved}:{url:string;candidates:Candidate[];saved:(id:string)=>void}){
  const [error,setError]=useState(""),[busy,setBusy]=useState(false);

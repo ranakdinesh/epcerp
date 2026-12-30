@@ -108,7 +108,7 @@ test('purchasing foundation and BO preserve original Go records and guards',{ski
     try{
 function frozenGoFields(value: unknown): unknown {
     return JSON.parse(JSON.stringify(value, (key, entry) =>
-        ['dispatch_delayed', 'delayed_steps', 'dispatch_comparisons', 'comparison', 'delivery_schedule', 'delivery_from_po_date'].includes(key) ? undefined : entry));
+        ['dispatch_delayed', 'delayed_steps', 'dispatch_comparisons', 'stage_records', 'comparison', 'delivery_schedule', 'delivery_from_po_date'].includes(key) ? undefined : entry));
 }
 
 
